@@ -1,0 +1,210 @@
+package com.mdm.client
+
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.IOException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun MdmApp(store: Store, onPaired: () -> Unit, onStop: () -> Unit) {
+    when (AppState.screen) {
+        Screen.PAIR -> PairScreen(store)
+        Screen.WAITING -> WaitingScreen(store, onPaired)
+        Screen.STATUS -> StatusScreen(store, onStop)
+    }
+}
+
+@Composable
+private fun Page(content: @Composable () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        verticalArrangement = Arrangement.spacedBy(14.dp),
+    ) { content() }
+}
+
+@Composable
+private fun PairScreen(store: Store) {
+    var url by remember { mutableStateOf(store.serverUrl ?: "") }
+    var name by remember { mutableStateOf(android.os.Build.MODEL ?: "") }
+    var code by remember { mutableStateOf("") }
+    var busy by remember { mutableStateOf(false) }
+    var error by remember { mutableStateOf(AppState.message) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+
+    Page {
+        Text("MDM İstemci", style = MaterialTheme.typography.headlineMedium)
+        Text("Bu uygulama telefonunuzu kendi yönetim panelinize bağlar. Gizli çalışmaz: bağlıyken bildirim çubuğunda her zaman \"Bu cihaz yönetiliyor\" görünür ve bağlantıyı istediğiniz an kaldırabilirsiniz.")
+        OutlinedTextField(url, { url = it }, label = { Text("Sunucu adresi") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
+        OutlinedTextField(name, { name = it }, label = { Text("Cihaz adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(code, { code = it.uppercase() }, label = { Text("Eşleştirme kodu (panelden)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        Button(
+            enabled = !busy && code.isNotBlank() && url.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                scope.launch {
+                    busy = true; error = null; AppState.message = null
+                    try {
+                        val base = UrlUtil.normalize(url)
+                        val claim = withContext(Dispatchers.IO) {
+                            Api(base).pair(code.trim(), name.trim(), ReportBuilder.appVersion(ctx))
+                        }
+                        store.serverUrl = base; store.deviceId = claim.deviceId; store.pollSecret = claim.pollSecret
+                        AppState.screen = Screen.WAITING
+                    } catch (e: Exception) { error = e.friendly() } finally { busy = false }
+                }
+            },
+        ) { Text(if (busy) "Bağlanılıyor…" else "Eşleştir") }
+        Text("Eşleştirmeden sonra paneldeki hesap sahibinin onayı gerekir; onay gelmeden hiçbir veri gönderilmez.",
+            style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun WaitingScreen(store: Store, onPaired: () -> Unit) {
+    var info by remember { mutableStateOf("Panelde onay bekleniyor…") }
+    fun back(msg: String) { store.clearPairing(); AppState.message = msg; AppState.screen = Screen.PAIR }
+
+    LaunchedEffect(Unit) {
+        val api = Api(store.serverUrl ?: return@LaunchedEffect back("Sunucu adresi bulunamadı."))
+        while (true) {
+            try {
+                val st = withContext(Dispatchers.IO) { api.pairStatus(store.deviceId!!, store.pollSecret!!) }
+                when {
+                    st.status == "active" && st.token != null -> {
+                        store.deviceToken = st.token; store.pollSecret = null
+                        onPaired(); AppState.screen = Screen.STATUS; return@LaunchedEffect
+                    }
+                    st.status == "pending" -> info = "Panelde onay bekleniyor…"
+                    st.status == "rejected" -> return@LaunchedEffect back("Eşleştirme panelde reddedildi.")
+                    else -> return@LaunchedEffect back("Eşleştirme süresi doldu veya iptal edildi. Yeni kod isteyin.")
+                }
+            } catch (e: ApiException) {
+                if (e.code == 404) return@LaunchedEffect back("Eşleştirme bulunamadı. Yeniden deneyin.")
+                info = e.friendly()
+            } catch (e: IOException) { info = "Sunucuya ulaşılamıyor, tekrar denenecek…" }
+            delay(3000)
+        }
+    }
+
+    Page {
+        Text("Onay bekleniyor", style = MaterialTheme.typography.headlineMedium)
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            CircularProgressIndicator(Modifier.padding(4.dp)); Text(info)
+        }
+        Text("Yönetim panelindeki \"Cihazlar\" sayfasında bu cihazı onaylayın. Süre 10 dakikadır.")
+        OutlinedButton(onClick = { back("Eşleştirme iptal edildi.") }) { Text("Vazgeç") }
+    }
+}
+
+@Composable
+private fun StatusScreen(store: Store, onStop: () -> Unit) {
+    val ctx = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var battery by remember { mutableStateOf(store.shareBattery) }
+    var storage by remember { mutableStateOf(store.shareStorage) }
+    var network by remember { mutableStateOf(store.shareNetwork) }
+    var confirm by remember { mutableStateOf(false) }
+    var syncing by remember { mutableStateOf(false) }
+    var notifOk by remember { mutableStateOf(ReportBuilder.notificationsGranted(ctx)) }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifOk = it }
+    val fmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale("tr", "TR")) }
+
+    Page {
+        Text("Bu cihaz yönetiliyor", style = MaterialTheme.typography.headlineMedium)
+        Card(Modifier.fillMaxWidth()) {
+            Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Sunucu: ${store.serverUrl}")
+                Text("Son eşitleme: " + if (AppState.lastSync > 0) fmt.format(Date(AppState.lastSync)) else "henüz yok")
+                val err = AppState.syncError
+                if (err == null) Text("Bağlantı durumu: bağlı") else Text("Bağlantı sorunu: $err", color = MaterialTheme.colorScheme.error)
+            }
+        }
+        if (!notifOk) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Bildirim izni kapalı: \"yönetiliyor\" bildirimi görünmeyebilir. Şeffaflık için izin vermeniz önerilir.")
+                    MainActivity.notificationPermission?.let { p -> Button(onClick = { notifLauncher.launch(p) }) { Text("Bildirim iznini ver") } }
+                }
+            }
+        }
+        Button(enabled = !syncing, modifier = Modifier.fillMaxWidth(), onClick = {
+            scope.launch { syncing = true; Syncer.run(ctx, store); syncing = false }
+        }) { Text(if (syncing) "Eşitleniyor…" else "Şimdi eşitle") }
+
+        Text("Veri paylaşım tercihleri", style = MaterialTheme.typography.titleMedium)
+        PrefRow("Pil bilgisi", battery) { battery = it; store.shareBattery = it }
+        PrefRow("Depolama bilgisi", storage) { storage = it; store.shareStorage = it }
+        PrefRow("Ağ türü (Wi-Fi/mobil)", network) { network = it; store.shareNetwork = it }
+        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Konum, dosya, fotoğraf, kamera, ekran ve uygulama listesi bu sürümde hiç paylaşılmaz; ileride eklenirse her biri ayrı onayınıza bağlı olacaktır.",
+            style = MaterialTheme.typography.bodySmall)
+
+        OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Bağlantıyı kaldır") }
+    }
+
+    if (confirm) AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text("Bağlantıyı kaldır") },
+        text = { Text("Bu cihaz panelden çıkarılır ve veri göndermeyi durdurur. Yeniden bağlamak için yeni bir eşleştirme kodu gerekir.") },
+        confirmButton = {
+            TextButton(onClick = {
+                confirm = false
+                scope.launch {
+                    val token = store.deviceToken; val server = store.serverUrl
+                    if (token != null && server != null) {
+                        // Sunucuya ulaşılamasa bile yerel bağlantı her koşulda silinir.
+                        try { withContext(Dispatchers.IO) { Api(server).unpair(token) } } catch (_: Exception) {}
+                    }
+                    onStop(); store.clearAll(); AppState.lastSync = 0
+                    AppState.message = "Bağlantı kaldırıldı."; AppState.screen = Screen.PAIR
+                }
+            }) { Text("Kaldır") }
+        },
+        dismissButton = { TextButton(onClick = { confirm = false }) { Text("Vazgeç") } },
+    )
+}
+
+@Composable
+private fun PrefRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween) {
+        Text(label); Switch(checked, onChange)
+    }
+}

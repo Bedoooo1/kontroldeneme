@@ -1,0 +1,97 @@
+package com.mdm.client
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.BatteryManager
+import android.os.Build
+import android.os.Environment
+import android.os.StatFs
+import androidx.core.content.ContextCompat
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.IOException
+
+enum class Screen { PAIR, WAITING, STATUS }
+
+/** Arayüzün gözlemlediği ortak durum. */
+object AppState {
+    var screen by mutableStateOf(Screen.PAIR)
+    var message by mutableStateOf<String?>(null)
+    var lastSync by mutableLongStateOf(0L)
+    var syncError by mutableStateOf<String?>(null)
+}
+
+object ReportBuilder {
+    fun appVersion(ctx: Context): String =
+        try { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName ?: "" } catch (e: Exception) { "" }
+
+    /** Yalnızca kullanıcının paylaşıma açtığı alanlar eklenir. */
+    fun build(ctx: Context, store: Store): JSONObject {
+        val o = JSONObject()
+            .put("model", Build.MODEL ?: "").put("manufacturer", Build.MANUFACTURER ?: "")
+            .put("android_version", Build.VERSION.RELEASE ?: "").put("app_version", appVersion(ctx))
+        if (store.shareBattery) {
+            val i = ctx.registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+            val level = i?.getIntExtra(BatteryManager.EXTRA_LEVEL, -1) ?: -1
+            val scale = i?.getIntExtra(BatteryManager.EXTRA_SCALE, -1) ?: -1
+            if (level >= 0 && scale > 0) o.put("battery_level", (level * 100) / scale)
+            val st = i?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+            o.put("battery_charging", st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL)
+        }
+        if (store.shareStorage) {
+            val s = StatFs(Environment.getDataDirectory().path)
+            o.put("storage_total", s.totalBytes).put("storage_free", s.availableBytes)
+        }
+        if (store.shareNetwork) o.put("network_type", network(ctx))
+        o.put("permissions", JSONObject().put("notifications", notificationsGranted(ctx)))
+        return o
+    }
+
+    fun notificationsGranted(ctx: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun network(ctx: Context): String {
+        val cm = ctx.getSystemService(ConnectivityManager::class.java)
+        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return "none"
+        return when {
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> "wifi"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> "cellular"
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) -> "ethernet"
+            else -> "other"
+        }
+    }
+}
+
+object Syncer {
+    /** Bir rapor gönderir. 401 gelirse bağlantı panelden kaldırılmış demektir: yerel veriyi siler. */
+    suspend fun run(ctx: Context, store: Store) = withContext(Dispatchers.IO) {
+        val token = store.deviceToken ?: return@withContext
+        val server = store.serverUrl ?: return@withContext
+        try {
+            Api(server).report(token, ReportBuilder.build(ctx, store))
+            store.lastSync = System.currentTimeMillis()
+            AppState.lastSync = store.lastSync
+            AppState.syncError = null
+        } catch (e: ApiException) {
+            if (e.code == 401) {
+                store.clearAll()
+                ctx.stopService(Intent(ctx, SyncService::class.java))
+                AppState.message = "Bağlantı panelden kaldırıldı. Yeniden eşleştirmeniz gerekir."
+                AppState.screen = Screen.PAIR
+            } else AppState.syncError = e.friendly()
+        } catch (e: IOException) {
+            AppState.syncError = e.friendly()
+        }
+    }
+}

@@ -1,0 +1,117 @@
+"""Android istemcisinin kullandığı uçlar. Cihaz yalnızca kullanıcı panelde onaylayınca token alır."""
+import hmac
+import uuid
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import security as sec
+from app.core.config import get_settings
+from app.core.ratelimit import rate_limit
+from app.db import get_db
+from app.deps import current_device
+from app.models import Device, DeviceMetric, PairingCode, utcnow
+from app.schemas import PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
+from app.services.common import add_event, audit, push_device
+
+s = get_settings()
+router = APIRouter(prefix="/agent", tags=["agent"])
+
+
+@router.post("/pair", response_model=PairClaimOut, status_code=201,
+             dependencies=[Depends(rate_limit("pair", lambda: s.rl_pair_claim))])
+async def claim(body: PairClaimIn, request: Request, db: AsyncSession = Depends(get_db)):
+    """Tek kullanımlık kodla eşleştirme isteği başlatır; cihaz henüz yetkili DEĞİLDİR."""
+    pc = await db.scalar(select(PairingCode).where(PairingCode.code_hash == sec.pairing_code_hash(body.code)))
+    from app.models import User  # yerel import: döngüsel bağımlılığı önler
+
+    user = await db.get(User, pc.user_id) if pc else None
+    if (not pc or pc.used_at or pc.expires_at <= utcnow() or not user or not user.is_active
+            or pc.key_id != user.pairing_key_id):
+        raise HTTPException(400, "Eşleştirme kodu geçersiz veya süresi dolmuş.")
+    pc.used_at = utcnow()  # tek kullanım
+    poll_secret = sec.new_token(32)
+    device = Device(user_id=pc.user_id, name=(body.device_name or body.model or "Yeni Cihaz").strip()[:80],
+                    status="pending", poll_hash=sec.sha256(poll_secret),
+                    claim_expires_at=utcnow() + timedelta(minutes=s.pending_claim_ttl_minutes),
+                    model=body.model, manufacturer=body.manufacturer,
+                    android_version=body.android_version, app_version=body.app_version)
+    db.add(device)
+    await db.flush()
+    add_event(db, device, "pair_requested", f"{body.manufacturer} {body.model}".strip())
+    audit(db, request, pc.user_id, "device_pair_requested", str(device.id))
+    await db.commit()
+    await push_device(device)
+    return PairClaimOut(device_id=device.id, poll_secret=poll_secret,
+                        expires_in=s.pending_claim_ttl_minutes * 60)
+
+
+@router.get("/pair/status", response_model=PairStatusOut,
+            dependencies=[Depends(rate_limit("pairstat", lambda: s.rl_agent))])
+async def pair_status(device_id: uuid.UUID = Query(...), x_poll_secret: str = Header(...),
+                      db: AsyncSession = Depends(get_db)):
+    """Cihaz onayı bekler. Token yalnızca bir kez, onaylandıktan sonraki ilk sorguda döner."""
+    d = await db.get(Device, device_id)
+    if not d or not d.poll_hash or not hmac.compare_digest(d.poll_hash, sec.sha256(x_poll_secret)):
+        raise HTTPException(404, "Eşleştirme bulunamadı.")
+    if d.status == "pending":
+        if d.claim_expires_at and d.claim_expires_at <= utcnow():
+            return PairStatusOut(status="expired")
+        return PairStatusOut(status="pending")
+    if d.status == "active" and d.token_hash is None:
+        token = "dvc_" + sec.new_token(48)
+        d.token_hash = sec.sha256(token)
+        d.poll_hash = None  # poll sırrı tek amaçlıdır
+        d.last_seen_at = utcnow()
+        await db.commit()
+        await push_device(d)
+        return PairStatusOut(status="active", device_token=token)
+    return PairStatusOut(status=d.status if d.status in ("rejected", "revoked") else "active")
+
+
+@router.post("/heartbeat", status_code=204,
+             dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def heartbeat(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    was_online = bool(device.last_seen_at and utcnow() - device.last_seen_at
+                      <= timedelta(seconds=s.online_window_seconds))
+    device.last_seen_at = utcnow()
+    await db.commit()
+    if not was_online:
+        await push_device(device)
+
+
+@router.post("/report", status_code=204, dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def report(body: ReportIn, request: Request, device: Device = Depends(current_device),
+                 db: AsyncSession = Depends(get_db)):
+    now = utcnow()
+    for field in ("model", "manufacturer", "android_version", "app_version", "battery_level",
+                  "battery_charging", "storage_total", "storage_free", "network_type"):
+        value = getattr(body, field)
+        if value is not None:
+            setattr(device, field, value)
+    if body.storage_free is not None and (device.storage_total or 0) and body.storage_free > device.storage_total:
+        raise HTTPException(422, "Boş alan toplam alandan büyük olamaz.")
+    if body.permissions is not None:
+        changed = {k: v for k, v in body.permissions.items() if device.permissions.get(k) != v}
+        for k, v in changed.items():
+            add_event(db, device, "permission_changed", f"{k}: {'verildi' if v else 'geri alındı'}")
+        device.permissions = {**device.permissions, **body.permissions}
+    prev_sync = device.last_sync_at
+    device.last_seen_at = device.last_sync_at = now
+    if prev_sync is None or now - prev_sync >= timedelta(seconds=55):
+        db.add(DeviceMetric(device_id=device.id, ts=now, battery_level=device.battery_level,
+                            storage_free=device.storage_free, storage_total=device.storage_total))
+    await db.commit()
+    await push_device(device)
+
+
+@router.post("/unpair", status_code=204)
+async def unpair(request: Request, device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    """Kullanıcı cihaz üzerinden bağlantıyı kaldırır (her zaman mümkün)."""
+    device.status, device.token_hash, device.revoked_at = "revoked", None, utcnow()
+    add_event(db, device, "unpaired_by_device")
+    audit(db, request, device.user_id, "device_unpaired_by_device", str(device.id))
+    await db.commit()
+    await push_device(device)

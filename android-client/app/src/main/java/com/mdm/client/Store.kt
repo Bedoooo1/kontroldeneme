@@ -1,0 +1,50 @@
+package com.mdm.client
+
+import android.content.Context
+import androidx.core.content.edit
+import androidx.security.crypto.EncryptedSharedPreferences
+import androidx.security.crypto.MasterKey
+
+/** Token ve eşleştirme bilgileri Android Keystore destekli şifreli depoda tutulur. */
+class Store(context: Context) {
+    private val prefs = EncryptedSharedPreferences.create(
+        context, "mdm_secure",
+        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+    )
+
+    var serverUrl: String?
+        get() = prefs.getString("server_url", null)
+        set(v) = prefs.edit { putString("server_url", v) }
+    var deviceId: String?
+        get() = prefs.getString("device_id", null)
+        set(v) = prefs.edit { putString("device_id", v) }
+    var pollSecret: String?
+        get() = prefs.getString("poll_secret", null)
+        set(v) = prefs.edit { putString("poll_secret", v) }
+    var deviceToken: String?
+        get() = prefs.getString("device_token", null)
+        set(v) = prefs.edit { putString("device_token", v) }
+    var lastSync: Long
+        get() = prefs.getLong("last_sync", 0L)
+        set(v) = prefs.edit { putLong("last_sync", v) }
+
+    // Veri paylaşım tercihleri: kapalıysa ilgili alan rapora hiç eklenmez.
+    var shareBattery: Boolean
+        get() = prefs.getBoolean("share_battery", true)
+        set(v) = prefs.edit { putBoolean("share_battery", v) }
+    var shareStorage: Boolean
+        get() = prefs.getBoolean("share_storage", true)
+        set(v) = prefs.edit { putBoolean("share_storage", v) }
+    var shareNetwork: Boolean
+        get() = prefs.getBoolean("share_network", true)
+        set(v) = prefs.edit { putBoolean("share_network", v) }
+
+    fun clearPairing() = prefs.edit { remove("device_id"); remove("poll_secret") }
+
+    /** Bağlantıyı tamamen unutur (sunucu adresi kolaylık için kalır). */
+    fun clearAll() = prefs.edit {
+        remove("device_id"); remove("poll_secret"); remove("device_token"); remove("last_sync")
+    }
+}

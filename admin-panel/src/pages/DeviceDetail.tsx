@@ -1,0 +1,93 @@
+import { useEffect, useState } from "react";
+import { useNavigate, useParams } from "react-router-dom";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { api, ApiError, type DeviceEvent, type Metric } from "../lib/api";
+import { BatteryBar, ErrorText, Modal, StatusBadge, StorageBar } from "../components/ui";
+import { useDevices } from "../lib/devices";
+import { ago, bytes, dateTime, EVENT_LABELS, PERMISSION_LABELS } from "../lib/format";
+
+const tip = { contentStyle: { background: "#182033", border: "1px solid #232d44", borderRadius: 8, fontSize: 12 } };
+
+export default function DeviceDetail() {
+  const { id } = useParams(); const nav = useNavigate();
+  const { devices, loaded, reload } = useDevices();
+  const d = devices.find((x) => x.id === id);
+  const [events, setEvents] = useState<DeviceEvent[]>([]); const [metrics, setMetrics] = useState<Metric[]>([]);
+  const [name, setName] = useState(""); const [editing, setEditing] = useState(false);
+  const [confirm, setConfirm] = useState<"revoke" | "delete" | null>(null); const [error, setError] = useState("");
+
+  const lastSync = d?.last_sync_at;
+  useEffect(() => {
+    if (!id) return;
+    api<DeviceEvent[]>(`/devices/${id}/events`).then(setEvents).catch(() => {});
+    api<Metric[]>(`/devices/${id}/metrics?hours=24`).then(setMetrics).catch(() => {});
+  }, [id, lastSync, d?.status, d?.name]);
+
+  if (!loaded) return <p className="text-muted">Yükleniyor…</p>;
+  if (!d) return <p className="text-muted">Cihaz bulunamadı.</p>;
+
+  const run = async (fn: () => Promise<unknown>) => { setError(""); try { await fn(); await reload(); } catch (e) { setError((e as ApiError).message); } };
+  const rename = () => run(async () => { await api(`/devices/${d.id}`, { method: "PATCH", json: { name } }); setEditing(false); });
+  const chart = metrics.map((m) => ({ t: new Date(m.ts).toLocaleTimeString("tr-TR", { hour: "2-digit", minute: "2-digit" }), pil: m.battery_level, used: m.storage_total && m.storage_free != null ? +((m.storage_total - m.storage_free) / 1e9).toFixed(1) : null }));
+  const info: [string, string][] = [["Üretici / Model", `${d.manufacturer} ${d.model}`.trim() || "—"], ["Android sürümü", d.android_version || "—"], ["İstemci sürümü", d.app_version || "—"], ["Ağ", d.network_type ?? "—"], ["Son bağlantı", ago(d.last_seen_at)], ["Son senkronizasyon", d.last_sync_at ? dateTime(d.last_sync_at) : "—"], ["Eklenme", dateTime(d.created_at)]];
+
+  return (
+    <div className="space-y-6">
+      <button className="text-sm text-muted hover:text-white" onClick={() => nav("/devices")}>← Cihazlar</button>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          {editing ? (
+            <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); rename(); }}>
+              <input className="input" autoFocus maxLength={80} value={name} onChange={(e) => setName(e.target.value)} /><button className="btn-primary">Kaydet</button><button type="button" className="btn-ghost" onClick={() => setEditing(false)}>İptal</button>
+            </form>) : (
+            <h1 className="flex items-center gap-3 text-2xl font-semibold"><span className="truncate">{d.name}</span><button className="text-sm text-muted hover:text-white" onClick={() => { setName(d.name); setEditing(true); }}>✎ Adı değiştir</button></h1>)}
+          <div className="mt-2"><StatusBadge device={d} /></div>
+        </div>
+        <div className="flex gap-2">
+          {d.status === "active" && <button className="btn-danger" onClick={() => setConfirm("revoke")}>Bağlantıyı kes</button>}
+          {d.status !== "active" && d.status !== "pending" && <button className="btn-danger" onClick={() => setConfirm("delete")}>Cihazı sil</button>}
+        </div>
+      </div>
+      <ErrorText msg={error} />
+
+      <div className="grid gap-4 lg:grid-cols-3">
+        <div className="card p-5 lg:col-span-2">
+          <h2 className="mb-3 text-sm font-medium text-muted">Cihaz bilgileri</h2>
+          <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2">{info.map(([k, v]) => <div key={k}><dt className="text-xs text-muted">{k}</dt><dd className="text-sm">{v}</dd></div>)}</dl>
+          <div className="mt-5 grid grid-cols-2 gap-6 border-t border-line pt-5"><div><div className="label">Pil</div><BatteryBar level={d.battery_level} charging={d.battery_charging} /></div><div><div className="label">Depolama (boş: {bytes(d.storage_free)})</div><StorageBar total={d.storage_total} free={d.storage_free} /></div></div>
+        </div>
+        <div className="card p-5">
+          <h2 className="mb-3 text-sm font-medium text-muted">İzin durumları</h2>
+          {Object.keys(PERMISSION_LABELS).map((k) => {
+            const v = d.permissions[k];
+            return <div key={k} className="flex items-center justify-between border-b border-line py-2 text-sm last:border-0"><span>{PERMISSION_LABELS[k]}</span><span className={v ? "text-ok" : "text-muted"}>{v === undefined ? "Bildirilmedi" : v ? "Verildi" : "Verilmedi"}</span></div>;
+          })}
+          <p className="mt-3 text-xs text-muted">İzinleri yalnızca cihaz sahibi telefondan verir veya geri alır.</p>
+        </div>
+      </div>
+
+      <div className="card p-5">
+        <h2 className="mb-3 text-sm font-medium text-muted">Son 24 saat: pil (%) ve kullanılan depolama (GB)</h2>
+        {chart.length < 2 ? <p className="py-8 text-center text-sm text-muted">Grafik için yeterli veri yok</p> : (
+          <div className="h-56"><ResponsiveContainer><AreaChart data={chart}>
+            <defs><linearGradient id="g" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#6366f1" stopOpacity={0.5} /><stop offset="100%" stopColor="#6366f1" stopOpacity={0} /></linearGradient></defs>
+            <CartesianGrid stroke="#232d44" vertical={false} /><XAxis dataKey="t" stroke="#8a96b2" fontSize={12} /><YAxis yAxisId="l" domain={[0, 100]} stroke="#8a96b2" fontSize={12} /><YAxis yAxisId="r" orientation="right" stroke="#8a96b2" fontSize={12} />
+            <Tooltip {...tip} /><Area yAxisId="l" type="monotone" dataKey="pil" name="Pil %" stroke="#818cf8" fill="url(#g)" /><Area yAxisId="r" type="monotone" dataKey="used" name="Kullanılan GB" stroke="#34d399" fill="none" />
+          </AreaChart></ResponsiveContainer></div>)}
+      </div>
+
+      <div className="card p-5">
+        <h2 className="mb-3 text-sm font-medium text-muted">Aktivite geçmişi</h2>
+        {events.length === 0 ? <p className="text-sm text-muted">Kayıt yok</p> : events.map((e) => (
+          <div key={e.id} className="flex items-start justify-between gap-3 border-b border-line py-2 text-sm last:border-0"><div><div>{EVENT_LABELS[e.type] ?? e.type}</div>{e.detail && <div className="text-xs text-muted">{e.detail}</div>}</div><div className="shrink-0 text-xs text-muted">{dateTime(e.created_at)}</div></div>))}
+      </div>
+
+      {confirm && (
+        <Modal title={confirm === "revoke" ? "Bağlantıyı kes" : "Cihazı sil"} onClose={() => setConfirm(null)}>
+          <p className="mb-5 text-sm text-muted">{confirm === "revoke" ? "Cihazın erişimi hemen sonlanır. Tekrar bağlamak için yeni eşleştirme gerekir." : "Cihaz kaydı ve geçmişi kalıcı olarak silinir."}</p>
+          <div className="flex justify-end gap-2"><button className="btn-ghost" onClick={() => setConfirm(null)}>Vazgeç</button>
+            <button className="btn-danger" onClick={() => run(async () => { await api(`/devices/${d.id}${confirm === "revoke" ? "/revoke" : ""}`, { method: confirm === "revoke" ? "POST" : "DELETE" }); setConfirm(null); if (confirm === "delete") nav("/devices"); })}>Onayla</button></div>
+        </Modal>)}
+    </div>
+  );
+}

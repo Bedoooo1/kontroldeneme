@@ -1,0 +1,155 @@
+from datetime import timedelta
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from sqlalchemy import delete, func, select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.core import security as sec
+from app.core.config import get_settings
+from app.core.ratelimit import rate_limit
+from app.db import get_db
+from app.deps import current_user, owned_device
+from app.models import AuditLog, Device, DeviceEvent, DeviceMetric, PairingCode, User, utcnow
+from app.schemas import (AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
+                         PairingCodeOut)
+from app.services.common import add_event, audit, device_out, is_online, push_device
+
+s = get_settings()
+router = APIRouter(tags=["devices"], dependencies=[Depends(rate_limit("api", lambda: s.rl_api))])
+
+
+@router.get("/dashboard", response_model=DashboardOut)
+async def dashboard(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    devices = (await db.scalars(select(Device).where(Device.user_id == user.id))).all()
+    active = [d for d in devices if d.status == "active"]
+    online = sum(1 for d in active if is_online(d))
+    batt = [d.battery_level for d in active if d.battery_level is not None]
+    return DashboardOut(
+        total=len(active), online=online, offline=len(active) - online,
+        pending=sum(1 for d in devices if d.status == "pending"),
+        revoked=sum(1 for d in devices if d.status == "revoked"),
+        avg_battery=round(sum(batt) / len(batt), 1) if batt else None,
+        low_battery=sum(1 for b in batt if b <= 20),
+        storage_total=sum(d.storage_total or 0 for d in active),
+        storage_free=sum(d.storage_free or 0 for d in active))
+
+
+@router.get("/devices", response_model=list[DeviceOut])
+async def list_devices(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
+    rows = (await db.scalars(select(Device).where(Device.user_id == user.id)
+                             .order_by(Device.created_at.desc()))).all()
+    return [device_out(d) for d in rows]
+
+
+@router.post("/devices/pairing-codes", response_model=PairingCodeOut, status_code=201,
+             dependencies=[Depends(rate_limit("paircode", lambda: (10, 600)))])
+async def create_pairing_code(request: Request, user: User = Depends(current_user),
+                              db: AsyncSession = Depends(get_db)):
+    code = sec.generate_pairing_code()
+    expires = utcnow() + timedelta(minutes=s.pairing_ttl_minutes)
+    db.add(PairingCode(user_id=user.id, key_id=user.pairing_key_id,
+                       code_hash=sec.pairing_code_hash(code), expires_at=expires))
+    audit(db, request, user.id, "pairing_code_created")
+    await db.commit()
+    return PairingCodeOut(code=code, expires_at=expires)  # Düz kod yalnızca burada gösterilir
+
+
+@router.post("/devices/pairing-key/rotate", status_code=204)
+async def rotate_pairing_key(request: Request, user: User = Depends(current_user),
+                             db: AsyncSession = Depends(get_db)):
+    """Eşleştirme anahtarını yeniler; açıktaki tüm kodlar geçersiz olur."""
+    import uuid
+
+    user.pairing_key_id = uuid.uuid4()
+    await db.execute(delete(PairingCode).where(PairingCode.user_id == user.id, PairingCode.used_at.is_(None)))
+    audit(db, request, user.id, "pairing_key_rotated")
+    await db.commit()
+
+
+@router.get("/devices/{device_id}", response_model=DeviceOut)
+async def get_device(device: Device = Depends(owned_device)):
+    return device_out(device)
+
+
+@router.patch("/devices/{device_id}", response_model=DeviceOut)
+async def rename_device(body: DeviceRename, request: Request, device: Device = Depends(owned_device),
+                        db: AsyncSession = Depends(get_db)):
+    old, device.name = device.name, body.name
+    add_event(db, device, "renamed", f"{old} → {body.name}")
+    audit(db, request, device.user_id, "device_renamed", str(device.id))
+    await db.commit()
+    await push_device(device)
+    return device_out(device)
+
+
+async def _decide(db, request, device: Device, action: str) -> Device:
+    if device.status != "pending":
+        raise HTTPException(409, "Yalnızca bekleyen eşleştirme istekleri işlenebilir.")
+    if device.claim_expires_at and device.claim_expires_at <= utcnow():
+        raise HTTPException(410, "Eşleştirme isteğinin süresi doldu.")
+    device.status = "active" if action == "approve" else "rejected"
+    device.claim_expires_at = None
+    add_event(db, device, "approved" if action == "approve" else "rejected")
+    audit(db, request, device.user_id, f"device_{action}d", str(device.id))
+    await db.commit()
+    await push_device(device)
+    return device
+
+
+@router.post("/devices/{device_id}/approve", response_model=DeviceOut)
+async def approve(request: Request, device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    return device_out(await _decide(db, request, device, "approve"))
+
+
+@router.post("/devices/{device_id}/reject", response_model=DeviceOut)
+async def reject(request: Request, device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    return device_out(await _decide(db, request, device, "reject"))
+
+
+@router.post("/devices/{device_id}/revoke", response_model=DeviceOut)
+async def revoke(request: Request, device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    """Bağlantıyı/eşleştirmeyi iptal eder: cihaz token'ı anında geçersiz olur."""
+    if device.status in ("revoked", "rejected"):
+        raise HTTPException(409, "Cihaz zaten bağlı değil.")
+    device.status, device.token_hash, device.poll_hash = "revoked", None, None
+    device.revoked_at = utcnow()
+    add_event(db, device, "revoked")
+    audit(db, request, device.user_id, "device_revoked", str(device.id))
+    await db.commit()
+    await push_device(device)
+    return device_out(device)
+
+
+@router.delete("/devices/{device_id}", status_code=204)
+async def delete_device(request: Request, device: Device = Depends(owned_device),
+                        db: AsyncSession = Depends(get_db)):
+    if device.status == "active":
+        raise HTTPException(409, "Önce bağlantıyı iptal edin.")
+    await db.execute(delete(DeviceMetric).where(DeviceMetric.device_id == device.id))
+    await db.execute(delete(DeviceEvent).where(DeviceEvent.device_id == device.id))
+    audit(db, request, device.user_id, "device_deleted", str(device.id))
+    await db.delete(device)
+    await db.commit()
+
+
+@router.get("/devices/{device_id}/events", response_model=list[EventOut])
+async def device_events(limit: int = Query(50, ge=1, le=200), device: Device = Depends(owned_device),
+                        db: AsyncSession = Depends(get_db)):
+    return (await db.scalars(select(DeviceEvent).where(DeviceEvent.device_id == device.id)
+                             .order_by(DeviceEvent.id.desc()).limit(limit))).all()
+
+
+@router.get("/devices/{device_id}/metrics", response_model=list[MetricOut])
+async def device_metrics(hours: int = Query(24, ge=1, le=24 * 30), device: Device = Depends(owned_device),
+                         db: AsyncSession = Depends(get_db)):
+    since = utcnow() - timedelta(hours=hours)
+    return (await db.scalars(select(DeviceMetric).where(DeviceMetric.device_id == device.id,
+                                                        DeviceMetric.ts >= since)
+                             .order_by(DeviceMetric.ts).limit(2000))).all()
+
+
+@router.get("/audit", response_model=list[AuditOut])
+async def audit_log(limit: int = Query(100, ge=1, le=500), user: User = Depends(current_user),
+                    db: AsyncSession = Depends(get_db)):
+    return (await db.scalars(select(AuditLog).where(AuditLog.user_id == user.id)
+                             .order_by(AuditLog.id.desc()).limit(limit))).all()

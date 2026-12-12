@@ -1,0 +1,85 @@
+package com.mdm.client
+
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONObject
+import java.io.IOException
+import java.net.URI
+import java.util.concurrent.TimeUnit
+
+class ApiException(val code: Int, message: String) : Exception(message)
+
+data class PairClaim(val deviceId: String, val pollSecret: String)
+data class PairStatus(val status: String, val token: String?)
+
+object UrlUtil {
+    private val privateHost = Regex("""^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|.+\.local)$""")
+
+    /** https zorunlu; http yalnızca yerel/özel ağ adresleri için kabul edilir. */
+    fun normalize(input: String): String {
+        var s = input.trim().trimEnd('/')
+        require(s.isNotEmpty()) { "Sunucu adresi girin." }
+        if (!s.contains("://")) s = "https://$s"
+        val uri = try { URI(s) } catch (e: Exception) { throw IllegalArgumentException("Sunucu adresi geçersiz.") }
+        val host = uri.host ?: throw IllegalArgumentException("Sunucu adresi geçersiz.")
+        require(uri.scheme == "https" || uri.scheme == "http") { "Adres http(s):// ile başlamalı." }
+        require(uri.scheme == "https" || privateHost.matches(host)) {
+            "Güvenlik için internet üzerindeki sunucular HTTPS olmalı (http yalnızca yerel ağda kabul edilir)."
+        }
+        return s
+    }
+}
+
+class Api(private val base: String) {
+    private val client = OkHttpClient.Builder()
+        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(20, TimeUnit.SECONDS).build()
+    private val json = "application/json".toMediaType()
+
+    private fun call(method: String, path: String, body: JSONObject? = null,
+                     headers: Map<String, String> = emptyMap()): JSONObject? {
+        val rb = Request.Builder().url("$base/api$path")
+        headers.forEach { (k, v) -> rb.header(k, v) }
+        if (method == "POST") rb.post((body?.toString() ?: "{}").toRequestBody(json)) else rb.get()
+        return client.newCall(rb.build()).execute().use { r ->
+            val text = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw ApiException(r.code, detail(text) ?: "Sunucu hatası (${r.code})")
+            if (text.isBlank()) null else JSONObject(text)
+        }
+    }
+
+    private fun detail(text: String): String? = try {
+        val d = JSONObject(text).opt("detail")
+        if (d is String) d else null
+    } catch (e: Exception) { null }
+
+    fun pair(code: String, deviceName: String, appVersion: String): PairClaim {
+        val b = JSONObject()
+            .put("code", code).put("device_name", deviceName)
+            .put("model", android.os.Build.MODEL ?: "").put("manufacturer", android.os.Build.MANUFACTURER ?: "")
+            .put("android_version", android.os.Build.VERSION.RELEASE ?: "").put("app_version", appVersion)
+        val r = call("POST", "/agent/pair", b)!!
+        return PairClaim(r.getString("device_id"), r.getString("poll_secret"))
+    }
+
+    fun pairStatus(deviceId: String, pollSecret: String): PairStatus {
+        val r = call("GET", "/agent/pair/status?device_id=$deviceId", headers = mapOf("X-Poll-Secret" to pollSecret))!!
+        return PairStatus(r.getString("status"), if (r.isNull("device_token")) null else r.getString("device_token"))
+    }
+
+    fun report(token: String, payload: JSONObject) {
+        call("POST", "/agent/report", payload, mapOf("Authorization" to "Bearer $token"))
+    }
+
+    fun unpair(token: String) {
+        call("POST", "/agent/unpair", headers = mapOf("Authorization" to "Bearer $token"))
+    }
+}
+
+fun Exception.friendly(): String = when (this) {
+    is ApiException -> message ?: "Sunucu hatası"
+    is IllegalArgumentException -> message ?: "Geçersiz değer"
+    is IOException -> "Sunucuya ulaşılamadı. Adresi ve ağ bağlantısını kontrol edin."
+    else -> "Beklenmeyen hata"
+}

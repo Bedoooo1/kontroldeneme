@@ -1,0 +1,35 @@
+services:
+  db:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: mdm
+      POSTGRES_DB: mdm
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?.env içinde POSTGRES_PASSWORD tanımlayın}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mdm -d mdm"]
+      interval: 5s
+      retries: 10
+
+  backend:
+    build: ./backend
+    restart: unless-stopped
+    depends_on:
+      db: { condition: service_healthy }
+    environment:
+      MDM_DATABASE_URL: postgresql+asyncpg://mdm:${POSTGRES_PASSWORD}@db:5432/mdm
+      MDM_SECRET_KEY: ${MDM_SECRET_KEY:?.env içinde MDM_SECRET_KEY tanımlayın (en az 32 karakter)}
+      MDM_ENV: ${MDM_ENV:-development}
+      MDM_COOKIE_SECURE: ${MDM_COOKIE_SECURE:-false}
+      MDM_CORS_ORIGINS: ${MDM_CORS_ORIGINS:-["http://localhost:8080"]}
+    # Dışarı açılmaz; yalnızca web (nginx) erişir.
+
+  web:
+    build: ./admin-panel
+    restart: unless-stopped
+    depends_on: [backend]
+    ports: ["8080:80"]
+
+volumes:
+  pgdata:

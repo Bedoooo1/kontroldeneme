@@ -1,0 +1,11 @@
+.env
+node_modules/
+dist/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.db
+android-client/**/build/
+android-client/.gradle/
+local.properties

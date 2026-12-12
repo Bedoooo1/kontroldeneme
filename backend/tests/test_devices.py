@@ -1,0 +1,159 @@
+from datetime import timedelta
+
+from sqlalchemy import select
+
+from app.db import SessionLocal
+from app.models import Device, PairingCode, utcnow
+from tests.conftest import make_user, pair_device
+
+
+async def test_full_pairing_flow(client):
+    h = await make_user(client)
+    claim, token = await pair_device(client, h, approve=False)
+    # Onay öncesi cihaz yetkisiz
+    assert (await client.post("/api/agent/heartbeat", headers={"Authorization": "Bearer nope"})).status_code == 401
+    st = await client.get("/api/agent/pair/status", params={"device_id": claim["device_id"]},
+                          headers={"X-Poll-Secret": claim["poll_secret"]})
+    assert st.json() == {"status": "pending", "device_token": None}
+    # Yanlış poll sırrı
+    st = await client.get("/api/agent/pair/status", params={"device_id": claim["device_id"]},
+                          headers={"X-Poll-Secret": "wrong"})
+    assert st.status_code == 404
+    devices = (await client.get("/api/devices", headers=h)).json()
+    assert devices[0]["status"] == "pending"
+    await client.post(f"/api/devices/{claim['device_id']}/approve", headers=h)
+    st = await client.get("/api/agent/pair/status", params={"device_id": claim["device_id"]},
+                          headers={"X-Poll-Secret": claim["poll_secret"]})
+    tok = st.json()["device_token"]
+    assert st.json()["status"] == "active" and tok.startswith("dvc_")
+    # Token yalnızca bir kez teslim edilir (poll sırrı iptal)
+    st2 = await client.get("/api/agent/pair/status", params={"device_id": claim["device_id"]},
+                           headers={"X-Poll-Secret": claim["poll_secret"]})
+    assert st2.status_code == 404
+    assert (await client.post("/api/agent/heartbeat", headers={"Authorization": f"Bearer {tok}"})).status_code == 204
+
+
+async def test_pairing_code_single_use_expiry_and_garbage(client):
+    h = await make_user(client)
+    code = (await client.post("/api/devices/pairing-codes", headers=h)).json()["code"]
+    payload = {"code": code, "model": "Pixel"}
+    assert (await client.post("/api/agent/pair", json=payload)).status_code == 201
+    assert (await client.post("/api/agent/pair", json=payload)).status_code == 400  # tek kullanım
+    assert (await client.post("/api/agent/pair", json={"code": "AAAA-BBBB"})).status_code == 400
+    code2 = (await client.post("/api/devices/pairing-codes", headers=h)).json()["code"]
+    async with SessionLocal() as db:
+        pc = (await db.scalars(select(PairingCode).where(PairingCode.used_at.is_(None)))).one()
+        assert pc.code_hash != code2  # düz kod saklanmaz
+        pc.expires_at = utcnow() - timedelta(seconds=1)
+        await db.commit()
+    assert (await client.post("/api/agent/pair", json={"code": code2})).status_code == 400  # süresi dolmuş
+
+
+async def test_pairing_key_rotation_invalidates_codes(client):
+    h = await make_user(client)
+    code = (await client.post("/api/devices/pairing-codes", headers=h)).json()["code"]
+    assert (await client.post("/api/devices/pairing-key/rotate", headers=h)).status_code == 204
+    assert (await client.post("/api/agent/pair", json={"code": code})).status_code == 400
+
+
+async def test_claim_rate_limited(client):
+    codes = [(await client.post("/api/agent/pair", json={"code": f"AAAA-BBB{i % 8 + 2}"})).status_code
+             for i in range(12)]
+    assert 429 in codes
+
+
+async def test_pending_claim_expires(client):
+    h = await make_user(client)
+    claim, _ = await pair_device(client, h, approve=False)
+    async with SessionLocal() as db:
+        d = await db.get(Device, __import__("uuid").UUID(claim["device_id"]))
+        d.claim_expires_at = utcnow() - timedelta(seconds=1)
+        await db.commit()
+    r = await client.post(f"/api/devices/{claim['device_id']}/approve", headers=h)
+    assert r.status_code == 410
+
+
+async def test_user_isolation(client):
+    ha = await make_user(client, "a@example.com")
+    claim, token = await pair_device(client, ha)
+    did = claim["device_id"]
+    hb = await make_user(client, "b@example.com")
+    assert (await client.get("/api/devices", headers=hb)).json() == []
+    for method, url in [("get", f"/api/devices/{did}"), ("patch", f"/api/devices/{did}"),
+                        ("post", f"/api/devices/{did}/revoke"), ("delete", f"/api/devices/{did}"),
+                        ("get", f"/api/devices/{did}/events"), ("get", f"/api/devices/{did}/metrics"),
+                        ("post", f"/api/devices/{did}/approve")]:
+        kw = {"json": {"name": "hack"}} if method == "patch" else {}
+        r = await getattr(client, method)(url, headers=hb, **kw)
+        assert r.status_code == 404, (method, url, r.status_code)
+    dash = (await client.get("/api/dashboard", headers=hb)).json()
+    assert dash["total"] == 0
+    # B'nin kodu A'nın cihazını etkilemez; A'nın verisi bozulmadı
+    assert (await client.get(f"/api/devices/{did}", headers=ha)).json()["name"] == "Ev Telefonu"
+
+
+async def test_report_dashboard_and_metrics(client):
+    h = await make_user(client)
+    claim, token = await pair_device(client, h)
+    dh = {"Authorization": f"Bearer {token}"}
+    r = await client.post("/api/agent/report", headers=dh, json={
+        "battery_level": 15, "battery_charging": False, "storage_total": 128_000_000_000,
+        "storage_free": 40_000_000_000, "network_type": "wifi", "app_version": "0.1.0",
+        "permissions": {"location": True, "camera": False}})
+    assert r.status_code == 204
+    assert (await client.post("/api/agent/report", headers=dh, json={"battery_level": 101})).status_code == 422
+    assert (await client.post("/api/agent/report", headers=dh,
+                              json={"permissions": {"root": True}})).status_code == 422
+    d = (await client.get(f"/api/devices/{claim['device_id']}", headers=h)).json()
+    assert d["online"] and d["battery_level"] == 15 and d["permissions"]["location"] is True
+    dash = (await client.get("/api/dashboard", headers=h)).json()
+    assert dash["total"] == 1 and dash["online"] == 1 and dash["low_battery"] == 1
+    assert dash["storage_total"] == 128_000_000_000
+    metrics = (await client.get(f"/api/devices/{claim['device_id']}/metrics", headers=h)).json()
+    assert len(metrics) == 1 and metrics[0]["battery_level"] == 15
+    events = (await client.get(f"/api/devices/{claim['device_id']}/events", headers=h)).json()
+    assert any(e["type"] == "permission_changed" for e in events)
+
+
+async def test_offline_after_window(client):
+    h = await make_user(client)
+    claim, token = await pair_device(client, h)
+    async with SessionLocal() as db:
+        d = await db.get(Device, __import__("uuid").UUID(claim["device_id"]))
+        d.last_seen_at = utcnow() - timedelta(minutes=10)
+        await db.commit()
+    assert (await client.get(f"/api/devices/{claim['device_id']}", headers=h)).json()["online"] is False
+    dash = (await client.get("/api/dashboard", headers=h)).json()
+    assert dash["offline"] == 1 and dash["online"] == 0
+
+
+async def test_revoke_blocks_device_immediately(client):
+    h = await make_user(client)
+    claim, token = await pair_device(client, h)
+    dh = {"Authorization": f"Bearer {token}"}
+    assert (await client.post("/api/agent/heartbeat", headers=dh)).status_code == 204
+    assert (await client.post(f"/api/devices/{claim['device_id']}/revoke", headers=h)).status_code == 200
+    assert (await client.post("/api/agent/heartbeat", headers=dh)).status_code == 401
+    assert (await client.post("/api/agent/report", headers=dh, json={"battery_level": 5})).status_code == 401
+    assert (await client.delete(f"/api/devices/{claim['device_id']}", headers=h)).status_code == 204
+    assert (await client.get("/api/devices", headers=h)).json() == []
+
+
+async def test_device_unpair_and_rename_and_audit(client):
+    h = await make_user(client)
+    claim, token = await pair_device(client, h)
+    r = await client.patch(f"/api/devices/{claim['device_id']}", headers=h, json={"name": "  İş Telefonu "})
+    assert r.json()["name"] == "İş Telefonu"
+    assert (await client.patch(f"/api/devices/{claim['device_id']}", headers=h, json={"name": "  "})).status_code == 422
+    assert (await client.post("/api/agent/unpair", headers={"Authorization": f"Bearer {token}"})).status_code == 204
+    assert (await client.get(f"/api/devices/{claim['device_id']}", headers=h)).json()["status"] == "revoked"
+    actions = {a["action"] for a in (await client.get("/api/audit", headers=h)).json()}
+    assert {"login", "pairing_code_created", "device_approved", "device_renamed",
+            "device_unpaired_by_device"} <= actions
+
+
+async def test_device_token_cannot_use_panel_api_and_vice_versa(client):
+    h = await make_user(client)
+    claim, token = await pair_device(client, h)
+    assert (await client.get("/api/devices", headers={"Authorization": f"Bearer {token}"})).status_code == 401
+    assert (await client.post("/api/agent/heartbeat", headers=h)).status_code == 401

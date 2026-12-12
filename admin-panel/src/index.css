@@ -1,0 +1,29 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #0b0f17;
+  --color-panel: #121826;
+  --color-panel2: #182033;
+  --color-line: #232d44;
+  --color-muted: #8a96b2;
+  --color-brand: #6366f1;
+  --color-brand2: #818cf8;
+  --color-ok: #34d399;
+  --color-warn: #fbbf24;
+  --color-bad: #f87171;
+}
+
+html, body, #root { height: 100%; }
+body { background: var(--color-bg); color: #e6eaf5; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+
+@keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+@keyframes pulseDot { 0%,100% { box-shadow: 0 0 0 0 rgb(52 211 153 / .6); } 50% { box-shadow: 0 0 0 6px rgb(52 211 153 / 0); } }
+.page-enter { animation: fadeUp .25s ease-out both; }
+.dot-live { animation: pulseDot 2s infinite; }
+
+.card { @apply rounded-xl border border-line bg-panel; }
+.btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed bg-brand text-white hover:bg-brand2; }
+.btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed border border-line text-slate-200 hover:bg-panel2; }
+.btn-danger { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed border border-bad/40 text-bad hover:bg-bad/10; }
+.input { @apply w-full rounded-lg border border-line bg-bg px-3 py-2 text-sm outline-none focus:border-brand; }
+.label { @apply mb-1 block text-xs font-medium text-muted; }
