@@ -4,7 +4,7 @@ import uuid
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from sqlalchemy import select
+from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import security as sec
@@ -12,8 +12,8 @@ from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db import get_db
 from app.deps import current_device
-from app.models import Device, DeviceMetric, PairingCode, utcnow
-from app.schemas import PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
+from app.models import Device, DeviceApps, DeviceMetric, PairingCode, utcnow
+from app.schemas import AppsIn, PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
 from app.services.common import add_event, audit, push_device
 
 s = get_settings()
@@ -111,7 +111,27 @@ async def report(body: ReportIn, request: Request, device: Device = Depends(curr
 async def unpair(request: Request, device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
     """Kullanıcı cihaz üzerinden bağlantıyı kaldırır (her zaman mümkün)."""
     device.status, device.token_hash, device.revoked_at = "revoked", None, utcnow()
+    await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
     add_event(db, device, "unpaired_by_device")
     audit(db, request, device.user_id, "device_unpaired_by_device", str(device.id))
     await db.commit()
     await push_device(device)
+
+
+@router.put("/apps", status_code=204, dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def put_apps(body: AppsIn, device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    """Cihaz sahibinin paylaşıma açtığı uygulama listesini (tamamını) değiştirir."""
+    items = [a.model_dump() for a in {a.package: a for a in body.apps}.values()]
+    row = await db.get(DeviceApps, device.id)
+    if row is None:
+        db.add(DeviceApps(device_id=device.id, user_id=device.user_id, apps=items, updated_at=utcnow()))
+    else:
+        row.apps, row.updated_at = items, utcnow()
+    await db.commit()
+
+
+@router.delete("/apps", status_code=204, dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def delete_apps(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    """Paylaşım kapatılınca sunucudaki liste silinir."""
+    await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
+    await db.commit()

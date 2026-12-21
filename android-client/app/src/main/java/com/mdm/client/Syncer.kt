@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 
@@ -53,8 +54,23 @@ object ReportBuilder {
             o.put("storage_total", s.totalBytes).put("storage_free", s.availableBytes)
         }
         if (store.shareNetwork) o.put("network_type", network(ctx))
-        o.put("permissions", JSONObject().put("notifications", notificationsGranted(ctx)))
+        o.put("permissions", JSONObject().put("notifications", notificationsGranted(ctx)).put("app_list", store.shareApps))
         return o
+    }
+
+    /** Yalnızca başlatıcıda görünen uygulamalar (manifest <queries> ile); QUERY_ALL_PACKAGES kullanılmaz. */
+    fun installedApps(ctx: Context): JSONArray {
+        val pm = ctx.packageManager
+        val intent = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+        val seen = HashSet<String>()
+        val arr = JSONArray()
+        for (ri in pm.queryIntentActivities(intent, 0)) {
+            val pkg = ri.activityInfo.packageName
+            if (arr.length() >= 1500 || !seen.add(pkg)) continue
+            val ver = try { pm.getPackageInfo(pkg, 0).versionName ?: "" } catch (e: Exception) { "" }
+            arr.put(JSONObject().put("package", pkg).put("name", ri.loadLabel(pm).toString().take(120)).put("version", ver.take(64)))
+        }
+        return arr
     }
 
     fun notificationsGranted(ctx: Context): Boolean =
@@ -74,12 +90,32 @@ object ReportBuilder {
 }
 
 object Syncer {
+    private const val APPS_REFRESH_MS = 6 * 60 * 60 * 1000L
+
+    /** Açıksa liste (değişince ya da 6 saatte bir) gönderilir; kapatılınca sunucudaki kopya silinir. */
+    private fun syncApps(ctx: Context, store: Store, api: Api, token: String) {
+        if (store.shareApps) {
+            val apps = ReportBuilder.installedApps(ctx)
+            val h = apps.toString().hashCode()
+            val now = System.currentTimeMillis()
+            if (!store.appsOnServer || h != store.appsHash || now - store.appsPushedAt > APPS_REFRESH_MS) {
+                api.putApps(token, apps)
+                store.appsHash = h; store.appsPushedAt = now; store.appsOnServer = true
+            }
+        } else if (store.appsOnServer) {
+            api.deleteApps(token)
+            store.appsOnServer = false
+        }
+    }
+
     /** Bir rapor gönderir. 401 gelirse bağlantı panelden kaldırılmış demektir: yerel veriyi siler. */
     suspend fun run(ctx: Context, store: Store) = withContext(Dispatchers.IO) {
         val token = store.deviceToken ?: return@withContext
         val server = store.serverUrl ?: return@withContext
         try {
-            Api(server).report(token, ReportBuilder.build(ctx, store))
+            val api = Api(server)
+            api.report(token, ReportBuilder.build(ctx, store))
+            syncApps(ctx, store, api, token)
             store.lastSync = System.currentTimeMillis()
             AppState.lastSync = store.lastSync
             AppState.syncError = null

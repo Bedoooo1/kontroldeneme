@@ -111,6 +111,16 @@ class Device(Base):
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
+class DeviceApps(Base):
+    """Cihazın paylaşıma açtığı yüklü uygulama listesi (cihaz başına tek satır).
+    Yeni tablo: Alembic yokken mevcut veritabanında create_all ile güvenle oluşur."""
+    __tablename__ = "device_apps"
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    apps: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
 class DeviceEvent(Base):
     __tablename__ = "device_events"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

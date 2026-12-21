@@ -41,10 +41,25 @@ class Store(context: Context) {
         get() = prefs.getBoolean("share_network", true)
         set(v) = prefs.edit { putBoolean("share_network", v) }
 
+    // Uygulama listesi: varsayılan KAPALI; yalnızca kullanıcı açıkça onaylarsa paylaşılır.
+    var shareApps: Boolean
+        get() = prefs.getBoolean("share_apps", false)
+        set(v) = prefs.edit { putBoolean("share_apps", v) }
+    var appsHash: Int
+        get() = prefs.getInt("apps_hash", 0)
+        set(v) = prefs.edit { putInt("apps_hash", v) }
+    var appsPushedAt: Long
+        get() = prefs.getLong("apps_pushed_at", 0L)
+        set(v) = prefs.edit { putLong("apps_pushed_at", v) }
+    var appsOnServer: Boolean
+        get() = prefs.getBoolean("apps_on_server", false)
+        set(v) = prefs.edit { putBoolean("apps_on_server", v) }
+
     fun clearPairing() = prefs.edit { remove("device_id"); remove("poll_secret") }
 
     /** Bağlantıyı tamamen unutur (sunucu adresi kolaylık için kalır). */
     fun clearAll() = prefs.edit {
         remove("device_id"); remove("poll_secret"); remove("device_token"); remove("last_sync")
+        remove("apps_hash"); remove("apps_pushed_at"); remove("apps_on_server"); remove("share_apps")
     }
 }

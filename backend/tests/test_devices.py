@@ -157,3 +157,30 @@ async def test_device_token_cannot_use_panel_api_and_vice_versa(client):
     claim, token = await pair_device(client, h)
     assert (await client.get("/api/devices", headers={"Authorization": f"Bearer {token}"})).status_code == 401
     assert (await client.post("/api/agent/heartbeat", headers=h)).status_code == 401
+
+
+async def test_app_list_share_isolation_and_removal(client):
+    h = await make_user(client)
+    claim, tok = await pair_device(client, h)
+    did, dh = claim["device_id"], {"Authorization": f"Bearer {tok}"}
+    # Paylaşılmadan önce: liste yok
+    assert (await client.get(f"/api/devices/{did}/apps", headers=h)).json() == {"shared": False, "updated_at": None, "apps": []}
+    apps = [{"package": "com.b", "name": "Beta", "version": "1"}, {"package": "com.a", "name": "alfa", "version": "2"},
+            {"package": "com.a", "name": "alfa", "version": "2"}]  # yinelenen paket tekilleştirilir
+    assert (await client.put("/api/agent/apps", json={"apps": apps}, headers=dh)).status_code == 204
+    out = (await client.get(f"/api/devices/{did}/apps", headers=h)).json()
+    assert out["shared"] and [a["package"] for a in out["apps"]] == ["com.a", "com.b"]
+    # Başka kullanıcı göremez (404), cihaz tokenı panel ucunu kullanamaz
+    h2 = await make_user(client, email="b@example.com")
+    assert (await client.get(f"/api/devices/{did}/apps", headers=h2)).status_code == 404
+    assert (await client.get(f"/api/devices/{did}/apps", headers=dh)).status_code == 401
+    # Panel tokenı cihaz ucunu kullanamaz; geçersiz yük reddedilir
+    assert (await client.put("/api/agent/apps", json={"apps": []}, headers=h)).status_code == 401
+    assert (await client.put("/api/agent/apps", json={"apps": [{"package": ""}]}, headers=dh)).status_code == 422
+    # Paylaşım kapatılınca silinir
+    assert (await client.delete("/api/agent/apps", headers=dh)).status_code == 204
+    assert (await client.get(f"/api/devices/{did}/apps", headers=h)).json()["shared"] is False
+    # Bağlantı iptalinde de silinir
+    await client.put("/api/agent/apps", json={"apps": apps}, headers=dh)
+    await client.post(f"/api/devices/{did}/revoke", headers=h)
+    assert (await client.get(f"/api/devices/{did}/apps", headers=h)).json()["shared"] is False

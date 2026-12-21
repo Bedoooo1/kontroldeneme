@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { api, ApiError, type DeviceEvent, type Metric } from "../lib/api";
+import { api, ApiError, type AppsList, type DeviceEvent, type Metric } from "../lib/api";
 import { BatteryBar, ErrorText, Modal, StatusBadge, StorageBar } from "../components/ui";
 import { useDevices } from "../lib/devices";
 import { ago, bytes, dateTime, EVENT_LABELS, PERMISSION_LABELS } from "../lib/format";
@@ -13,6 +13,7 @@ export default function DeviceDetail() {
   const { devices, loaded, reload } = useDevices();
   const d = devices.find((x) => x.id === id);
   const [events, setEvents] = useState<DeviceEvent[]>([]); const [metrics, setMetrics] = useState<Metric[]>([]);
+  const [apps, setApps] = useState<AppsList | null>(null); const [q, setQ] = useState("");
   const [name, setName] = useState(""); const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState<"revoke" | "delete" | null>(null); const [error, setError] = useState("");
 
@@ -21,6 +22,7 @@ export default function DeviceDetail() {
     if (!id) return;
     api<DeviceEvent[]>(`/devices/${id}/events`).then(setEvents).catch(() => {});
     api<Metric[]>(`/devices/${id}/metrics?hours=24`).then(setMetrics).catch(() => {});
+    api<AppsList>(`/devices/${id}/apps`).then(setApps).catch(() => {});
   }, [id, lastSync, d?.status, d?.name]);
 
   if (!loaded) return <p className="text-muted">Yükleniyor…</p>;
@@ -74,6 +76,21 @@ export default function DeviceDetail() {
             <CartesianGrid stroke="#232d44" vertical={false} /><XAxis dataKey="t" stroke="#8a96b2" fontSize={12} /><YAxis yAxisId="l" domain={[0, 100]} stroke="#8a96b2" fontSize={12} /><YAxis yAxisId="r" orientation="right" stroke="#8a96b2" fontSize={12} />
             <Tooltip {...tip} /><Area yAxisId="l" type="monotone" dataKey="pil" name="Pil %" stroke="#818cf8" fill="url(#g)" /><Area yAxisId="r" type="monotone" dataKey="used" name="Kullanılan GB" stroke="#34d399" fill="none" />
           </AreaChart></ResponsiveContainer></div>)}
+      </div>
+
+      <div className="card p-5">
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-sm font-medium text-muted">Yüklü uygulamalar{apps?.shared ? ` (${apps.apps.length})` : ""}</h2>
+          {apps?.shared && <input className="input max-w-xs" placeholder="Ara…" value={q} onChange={(e) => setQ(e.target.value)} />}
+        </div>
+        {!apps?.shared ? <p className="text-sm text-muted">Cihaz sahibi uygulama listesini paylaşmıyor. Paylaşım yalnızca telefondaki uygulamadan açılır.</p> : (
+          <>
+            <div className="max-h-80 overflow-y-auto">
+              {apps.apps.filter((a) => `${a.name} ${a.package}`.toLowerCase().includes(q.trim().toLowerCase())).map((a) => (
+                <div key={a.package} className="flex items-center justify-between gap-3 border-b border-line py-2 text-sm last:border-0"><div className="min-w-0"><div className="truncate">{a.name || a.package}</div><div className="truncate text-xs text-muted">{a.package}</div></div><div className="shrink-0 text-xs text-muted">{a.version}</div></div>))}
+            </div>
+            <p className="mt-3 text-xs text-muted">Son güncelleme: {apps.updated_at ? dateTime(apps.updated_at) : "—"}</p>
+          </>)}
       </div>
 
       <div className="card p-5">

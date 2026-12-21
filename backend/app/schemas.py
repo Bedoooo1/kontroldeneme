@@ -207,3 +207,19 @@ class ReportIn(BaseModel):
         if v is not None and not set(v) <= PERMISSION_KEYS:
             raise ValueError("Bilinmeyen izin anahtarı.")
         return v
+
+
+class AppItem(BaseModel):
+    package: str = Field(min_length=1, max_length=255)
+    name: str = Field(default="", max_length=120)
+    version: str = Field(default="", max_length=64)
+
+
+class AppsIn(BaseModel):
+    apps: list[AppItem] = Field(max_length=1500)
+
+
+class AppsOut(BaseModel):
+    shared: bool
+    updated_at: datetime | None = None
+    apps: list[AppItem] = []

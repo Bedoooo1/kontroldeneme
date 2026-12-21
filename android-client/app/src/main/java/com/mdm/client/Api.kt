@@ -41,7 +41,11 @@ class Api(private val base: String) {
                      headers: Map<String, String> = emptyMap()): JSONObject? {
         val rb = Request.Builder().url("$base/api$path")
         headers.forEach { (k, v) -> rb.header(k, v) }
-        if (method == "POST") rb.post((body?.toString() ?: "{}").toRequestBody(json)) else rb.get()
+        when (method) {
+            "POST", "PUT" -> rb.method(method, (body?.toString() ?: "{}").toRequestBody(json))
+            "DELETE" -> rb.delete()
+            else -> rb.get()
+        }
         return client.newCall(rb.build()).execute().use { r ->
             val text = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw ApiException(r.code, detail(text) ?: "Sunucu hatası (${r.code})")
@@ -70,6 +74,14 @@ class Api(private val base: String) {
 
     fun report(token: String, payload: JSONObject) {
         call("POST", "/agent/report", payload, mapOf("Authorization" to "Bearer $token"))
+    }
+
+    fun putApps(token: String, apps: org.json.JSONArray) {
+        call("PUT", "/agent/apps", JSONObject().put("apps", apps), mapOf("Authorization" to "Bearer $token"))
+    }
+
+    fun deleteApps(token: String) {
+        call("DELETE", "/agent/apps", headers = mapOf("Authorization" to "Bearer $token"))
     }
 
     fun unpair(token: String) {

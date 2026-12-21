@@ -142,6 +142,8 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
     var battery by remember { mutableStateOf(store.shareBattery) }
     var storage by remember { mutableStateOf(store.shareStorage) }
     var network by remember { mutableStateOf(store.shareNetwork) }
+    var apps by remember { mutableStateOf(store.shareApps) }
+    var appsConfirm by remember { mutableStateOf(false) }
     var confirm by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
     var notifOk by remember { mutableStateOf(ReportBuilder.notificationsGranted(ctx)) }
@@ -174,11 +176,28 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
         PrefRow("Pil bilgisi", battery) { battery = it; store.shareBattery = it }
         PrefRow("Depolama bilgisi", storage) { storage = it; store.shareStorage = it }
         PrefRow("Ağ türü (Wi-Fi/mobil)", network) { network = it; store.shareNetwork = it }
-        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Konum, dosya, fotoğraf, kamera, ekran ve uygulama listesi bu sürümde hiç paylaşılmaz; ileride eklenirse her biri ayrı onayınıza bağlı olacaktır.",
+        PrefRow("Yüklü uygulama listesi", apps) {
+            if (it) appsConfirm = true
+            else { apps = false; store.shareApps = false; scope.launch { Syncer.run(ctx, store) } }
+        }
+        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Uygulama listesi varsayılan olarak kapalıdır; yalnızca siz açarsanız gönderilir ve kapatınca sunucudan silinir. Konum, dosya, fotoğraf, kamera ve ekran bu sürümde hiç paylaşılmaz; ileride eklenirse her biri ayrı onayınıza bağlı olacaktır.",
             style = MaterialTheme.typography.bodySmall)
 
         OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Bağlantıyı kaldır") }
     }
+
+    if (appsConfirm) AlertDialog(
+        onDismissRequest = { appsConfirm = false },
+        title = { Text("Uygulama listesini paylaş") },
+        text = { Text("Bu cihazda başlatılabilen uygulamaların adı, paket adı ve sürümü yönetim panelinde hesabınıza görünür. İstediğiniz an kapatabilirsiniz; kapatınca sunucudaki liste silinir.") },
+        confirmButton = {
+            TextButton(onClick = {
+                appsConfirm = false; apps = true; store.shareApps = true
+                scope.launch { Syncer.run(ctx, store) }
+            }) { Text("Paylaş") }
+        },
+        dismissButton = { TextButton(onClick = { appsConfirm = false }) { Text("Vazgeç") } },
+    )
 
     if (confirm) AlertDialog(
         onDismissRequest = { confirm = false },

@@ -1,28 +1,27 @@
-# Proje Durumu (son güncelleme: 2026-12-09)
+# Proje Durumu (son güncelleme: 2026-12-21)
 
-## Tamamlanan
-**Faz 1 — ortam/altyapı**: Python 3.13, Node 22, PostgreSQL 16, Redis 7, Docker CLI, Java 21, Gradle 8.14 mevcut. Proje yapısı + belgeler.
-**Faz 2 — kullanıcı sistemi, auth, DB, admin panel (ilk sürüm)**: kayıt, giriş, 2FA (TOTP), oturum yönetimi, şifre sıfırlama, cihaz eşleştirme (panel + agent uçları), cihaz listesi/detay/yeniden adlandırma/iptal/silme, aktivite geçmişi, pil-depolama metrikleri, denetim kaydı, WebSocket canlı güncelleme, dashboard + grafikler, dark mode, responsive.
-**Faz 4'ün backend yarısı**: `/agent/report` (cihaz bilgisi, pil, depolama, ağ, izin durumu), `/agent/heartbeat`.
+Yeni oturumda önce bu dosyayı, sonra README.md ve ARCHITECTURE.md'yi oku. Kullanıcı Türkçe konuşur, kısa ve pratik yanıt ister.
 
-## Doğrulama (bu oturumda gerçekten çalıştırıldı)
-- Backend: 23 pytest testi — SQLite **ve** PostgreSQL 16 üzerinde geçti.
-- Panel: `tsc` temiz, `vite build` başarılı.
-- Tarayıcı (headless Chrome) uçtan uca: kayıt → kod üretimi → (taklit istemci) eşleştirme isteği panelde **canlı** belirdi → onay → token → rapor → dashboard/ayrıntı güncel → iptal → cihaz 401 → yenilemede oturum korundu. Mobil görünüm denendi.
+## Çalışma düzeni
+- Repo: https://github.com/Bedoooo1/kontroldeneme (özel). `main`'e push edilince `.github/workflows/android.yml` APK'yı derler (artifact: `mdm-client-debug-apk`).
+- Sunucu: kullanıcının Windows PC'sinde Docker Compose (`C:\mdm\kontroldeneme-main`), panel `http://localhost:8080`. Telefon aynı LAN'dan `http://<PC IPv4>:8080` adresini kullanır (uygulama yalnız özel IP aralıklarında http kabul eder, aksi halde https ister).
+- Kullanıcı kodu zip olarak indirir; güncelleme için yeni zip + `docker compose up -d --build`. Veritabanı volume'u korunur.
+- Alembic YOK: şema değişikliği yalnızca YENİ TABLO ekleyerek yapılmalı (mevcut tabloya kolon eklemek `create_all` ile çalışmaz) ya da önce Alembic kurulmalı.
 
-## Henüz YAPILMAYAN / doğrulanmayan (dürüst liste)
-- **Android istemci (Faz 3) KOD OLARAK YAZILDI AMA HİÇ DERLENMEDİ.** Derleme `.github/workflows/android.yml` (GitHub Actions) ile yapılacak; ilk derlemede hata çıkması olasıdır. İçerik: şifreli token deposu (Keystore), eşleştirme + onay bekleme + durum ekranları, paylaşım tercihleri (kapalı alan rapora eklenmez), kalıcı "Bu cihaz yönetiliyor" bildirimi olan ön plan servisi (60 sn), bağlantıyı kaldır. Bilinen sınırlar: cihaz yeniden başlayınca servis kendiliğinden başlamaz (uygulama açılmalı); release imzası yok (yalnız debug APK). Bu ortamda Android SDK yok ve `dl.google.com` / `maven.google.com` ağ izni yok; APK burada derlenemez. Seçenekler: (a) kod burada yazılıp kullanıcının bilgisayarında Android Studio ile derlenir, (b) ağ izni verilirse SDK burada kurulur.
-- Docker imajları derlenmedi/çalıştırılmadı (bu ortamda Docker daemon yok); yalnız `docker compose config` doğrulandı.
-- Şifre sıfırlama **e-postası gönderilmiyor** (SMTP yok; geliştirmede bağlantı log'a yazılır).
-- Alembic yok: tablolar `create_all` ile oluşuyor. Şema değişikliği öncesi Alembic'e geçilmeli.
-- Rate limiter ve WebSocket hub süreç içi; çoklu worker için Redis gerekli (Redis servisi compose'a henüz eklenmedi).
-- Parola değiştirme (oturum açıkken) ucu yok; yalnız sıfırlama akışı var.
-- Cihaz token'ı süresiz; döndürme (rotation) yok.
-- Panel JS paketi tek parça (~230 KB gzip); kod bölme yapılmadı.
-- Faz 5 (yüklü uygulama listesi, seçilen dosya/fotoğraf aktarımı, konum, kamera/ekran oturumu) ve Faz 6 (güvenlik testleri, performans, APK build) başlamadı.
+## Tamamlanan ve gerçek ortamda doğrulanan
+- Faz 1–4: backend (auth, 2FA, oturumlar, eşleştirme, cihazlar, WebSocket), admin panel, Android istemci (eşleştirme, onay bekleme, durum ekranı, ön plan servisi, paylaşım anahtarları).
+- Doğrulandı: pytest (SQLite + PostgreSQL 16), panel `tsc` + build, GitHub Actions APK derlemesi, kullanıcının PC'sinde Docker derleme/çalıştırma, telefondan LAN üzerinden panele erişim ve eşleştirme.
+- Henüz doğrulanmadı: uçtan uca cihaz akışının tamamı (onay → çevrimiçi → veri → izin kapatma → iptal) kullanıcı tarafından adım adım test edilmedi.
 
-## Sıradaki adımlar
-1. Android istemci: Gradle projesi, Compose arayüz (eşleştirme kodu girişi, bağlantı durumu, izin/gizlilik ekranı, bağlantıyı kaldır), Keystore ile token saklama, WorkManager/ön plan servisi ile heartbeat+report, kalıcı "yönetiliyor" bildirimi.
-2. Alembic + Redis (pub/sub, rate limit) + SMTP.
-3. Faz 5: yetenekler, her biri cihaz sahibinin açık onayı ve görünür gösterge ile.
-4. Faz 6: güvenlik gözden geçirme, yük testi, production build.
+## Faz 5 planı (risk/değer sırası; her biri cihaz sahibinin açık onayı + görünür gösterge)
+- **5a Uygulama listesi** — KODLANDI, push bekliyor/CI doğrulanacak. Android: varsayılan KAPALI anahtar + onay diyaloğu, `QUERY_ALL_PACKAGES` yok (yalnız başlatıcı uygulamalar, manifest `<queries>`). Backend: yeni `device_apps` tablosu, `PUT/DELETE /api/agent/apps`, `GET /api/devices/{id}/apps` (sahiplik kontrollü). Kapatınca, bağlantı iptalinde ve cihaz silinince liste silinir. Panel: cihaz detayında aranabilir liste.
+- **5b Konum** — anahtar varsayılan kapalı, çalışma zamanı izni (yalnız ön plan servisi açıkken), son bilinen konum + zaman, panelde harita yerine koordinat/zaman. Kapatınca sunucudan silinir.
+- **5c Seçilen dosya/fotoğraf aktarımı** — kullanıcı sistem seçicisinden (Photo Picker/SAF) kendisi seçer; boyut sınırı; sunucuda kullanıcıya özel dizin, indirme ucu sahiplik kontrollü, silme ucu. Arka planda sessiz tarama YOK.
+- **5d Canlı oturumlar (kamera/ekran)** — EN SON ve en riskli: her oturum telefonda anlık onay ister, görünür gösterge, istediği an sonlandırma; ekran için MediaProjection onayı. Gerekirse kapsam daraltılır; bitmemiş özellik bitmiş gibi sunulmaz.
+- **Faz 6** — güvenlik gözden geçirme, Alembic, Redis (rate limit/hub), SMTP, cihaz token döndürme, boot sonrası servis, release imzası, production build.
+
+## Bilinen eksikler (dürüst liste)
+- Alembic, Redis, SMTP yok; oturum açıkken parola değiştirme ucu yok; cihaz token'ı süresiz.
+- Android: açılışta servis kendiliğinden başlamaz; release imzası yok (yalnız debug APK, cleartext http yalnız debug).
+- Android uygulaması yeni özellikler için CI'da derlenir ama gerçek cihazda her yeni özellik kullanıcıyla test edilmeli.
+- İnternete açık sunucu (alan adı + HTTPS) ertelendi; `deploy/nginx/tls.conf.example` hazır şablon.
