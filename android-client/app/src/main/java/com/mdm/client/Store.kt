@@ -55,11 +55,23 @@ class Store(context: Context) {
         get() = prefs.getBoolean("apps_on_server", false)
         set(v) = prefs.edit { putBoolean("apps_on_server", v) }
 
+    // Konum: varsayılan KAPALI; yalnızca kullanıcı açıkça onaylar ve sistem izni verirse gönderilir.
+    var shareLocation: Boolean
+        get() = prefs.getBoolean("share_location", false)
+        set(v) = prefs.edit { putBoolean("share_location", v) }
+    var locPushedAt: Long
+        get() = prefs.getLong("loc_pushed_at", 0L)
+        set(v) = prefs.edit { putLong("loc_pushed_at", v) }
+    var locOnServer: Boolean
+        get() = prefs.getBoolean("loc_on_server", false)
+        set(v) = prefs.edit { putBoolean("loc_on_server", v) }
+
     fun clearPairing() = prefs.edit { remove("device_id"); remove("poll_secret") }
 
     /** Bağlantıyı tamamen unutur (sunucu adresi kolaylık için kalır). */
     fun clearAll() = prefs.edit {
         remove("device_id"); remove("poll_secret"); remove("device_token"); remove("last_sync")
         remove("apps_hash"); remove("apps_pushed_at"); remove("apps_on_server"); remove("share_apps")
+        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server")
     }
 }

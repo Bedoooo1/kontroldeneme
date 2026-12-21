@@ -1,7 +1,7 @@
 """Android istemcisinin kullandığı uçlar. Cihaz yalnızca kullanıcı panelde onaylayınca token alır."""
 import hmac
 import uuid
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
 from sqlalchemy import delete, select
@@ -12,8 +12,8 @@ from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db import get_db
 from app.deps import current_device
-from app.models import Device, DeviceApps, DeviceMetric, PairingCode, utcnow
-from app.schemas import AppsIn, PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
+from app.models import Device, DeviceApps, DeviceLocation, DeviceMetric, PairingCode, utcnow
+from app.schemas import AppsIn, LocationIn, PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
 from app.services.common import add_event, audit, push_device
 
 s = get_settings()
@@ -112,6 +112,7 @@ async def unpair(request: Request, device: Device = Depends(current_device), db:
     """Kullanıcı cihaz üzerinden bağlantıyı kaldırır (her zaman mümkün)."""
     device.status, device.token_hash, device.revoked_at = "revoked", None, utcnow()
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
+    await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
     add_event(db, device, "unpaired_by_device")
     audit(db, request, device.user_id, "device_unpaired_by_device", str(device.id))
     await db.commit()
@@ -134,4 +135,29 @@ async def put_apps(body: AppsIn, device: Device = Depends(current_device), db: A
 async def delete_apps(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
     """Paylaşım kapatılınca sunucudaki liste silinir."""
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
+    await db.commit()
+
+
+@router.put("/location", status_code=204, dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def put_location(body: LocationIn, device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    """Cihaz sahibinin paylaşıma açtığı son konumu kaydeder (üzerine yazar; geçmiş tutulmaz)."""
+    now = utcnow()
+    cap = now
+    if body.captured_at_ms is not None:
+        try:
+            cap = min(datetime.fromtimestamp(body.captured_at_ms / 1000, tz=timezone.utc), now)
+        except (OverflowError, OSError, ValueError):
+            raise HTTPException(422, "Geçersiz zaman damgası.")
+    row = await db.get(DeviceLocation, device.id)
+    if row is None:
+        db.add(DeviceLocation(device_id=device.id, user_id=device.user_id, lat=body.lat, lon=body.lon,
+                              accuracy=body.accuracy, captured_at=cap, updated_at=now))
+    else:
+        row.lat, row.lon, row.accuracy, row.captured_at, row.updated_at = body.lat, body.lon, body.accuracy, cap, now
+    await db.commit()
+
+
+@router.delete("/location", status_code=204, dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def delete_location(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
     await db.commit()

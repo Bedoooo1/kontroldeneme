@@ -54,7 +54,7 @@ object ReportBuilder {
             o.put("storage_total", s.totalBytes).put("storage_free", s.availableBytes)
         }
         if (store.shareNetwork) o.put("network_type", network(ctx))
-        o.put("permissions", JSONObject().put("notifications", notificationsGranted(ctx)).put("app_list", store.shareApps))
+        o.put("permissions", JSONObject().put("notifications", notificationsGranted(ctx)).put("app_list", store.shareApps).put("location", store.shareLocation && LocationReader.granted(ctx)))
         return o
     }
 
@@ -92,6 +92,31 @@ object ReportBuilder {
 object Syncer {
     private const val APPS_REFRESH_MS = 6 * 60 * 60 * 1000L
 
+    /** Ek verilerin hatası ana eşitlemeyi bozmaz; 401 ise bağlantı kaldırılmıştır ve yukarı fırlatılır. */
+    private suspend fun extra(label: String, block: suspend () -> Unit) {
+        try { block() } catch (e: ApiException) {
+            if (e.code == 401) throw e
+            AppState.syncError = "$label gönderilemedi: ${e.friendly()}"
+        } catch (e: IOException) { AppState.syncError = "$label gönderilemedi: ${e.friendly()}" }
+    }
+
+    private const val LOC_INTERVAL_MS = 5 * 60 * 1000L
+
+    /** Açıksa son konum ~5 dakikada bir gönderilir; kapalıysa ya da sistem izni geri alındıysa sunucudaki kopya silinir. */
+    private suspend fun syncLocation(ctx: Context, store: Store, api: Api, token: String) {
+        if (store.shareLocation && LocationReader.granted(ctx)) {
+            val now = System.currentTimeMillis()
+            if (!store.locOnServer || now - store.locPushedAt >= LOC_INTERVAL_MS) {
+                val loc = LocationReader.read(ctx) ?: return
+                api.putLocation(token, loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy else null, loc.time)
+                store.locPushedAt = now; store.locOnServer = true
+            }
+        } else if (store.locOnServer) {
+            api.deleteLocation(token)
+            store.locOnServer = false
+        }
+    }
+
     /** Açıksa liste (değişince ya da 6 saatte bir) gönderilir; kapatılınca sunucudaki kopya silinir. */
     private fun syncApps(ctx: Context, store: Store, api: Api, token: String) {
         if (store.shareApps) {
@@ -115,10 +140,11 @@ object Syncer {
         try {
             val api = Api(server)
             api.report(token, ReportBuilder.build(ctx, store))
-            syncApps(ctx, store, api, token)
             store.lastSync = System.currentTimeMillis()
             AppState.lastSync = store.lastSync
             AppState.syncError = null
+            extra("Uygulama listesi") { syncApps(ctx, store, api, token) }
+            extra("Konum") { syncLocation(ctx, store, api, token) }
         } catch (e: ApiException) {
             if (e.code == 401) {
                 store.clearAll()

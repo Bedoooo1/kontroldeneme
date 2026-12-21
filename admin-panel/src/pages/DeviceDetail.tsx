@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { api, ApiError, type AppsList, type DeviceEvent, type Metric } from "../lib/api";
+import { api, ApiError, type AppsList, type DeviceEvent, type LocationInfo, type Metric } from "../lib/api";
 import { BatteryBar, ErrorText, Modal, StatusBadge, StorageBar } from "../components/ui";
 import { useDevices } from "../lib/devices";
 import { ago, bytes, dateTime, EVENT_LABELS, PERMISSION_LABELS } from "../lib/format";
@@ -13,7 +13,7 @@ export default function DeviceDetail() {
   const { devices, loaded, reload } = useDevices();
   const d = devices.find((x) => x.id === id);
   const [events, setEvents] = useState<DeviceEvent[]>([]); const [metrics, setMetrics] = useState<Metric[]>([]);
-  const [apps, setApps] = useState<AppsList | null>(null); const [q, setQ] = useState("");
+  const [loc, setLoc] = useState<LocationInfo | null>(null); const [apps, setApps] = useState<AppsList | null>(null); const [q, setQ] = useState("");
   const [name, setName] = useState(""); const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState<"revoke" | "delete" | null>(null); const [error, setError] = useState("");
 
@@ -23,6 +23,7 @@ export default function DeviceDetail() {
     api<DeviceEvent[]>(`/devices/${id}/events`).then(setEvents).catch(() => {});
     api<Metric[]>(`/devices/${id}/metrics?hours=24`).then(setMetrics).catch(() => {});
     api<AppsList>(`/devices/${id}/apps`).then(setApps).catch(() => {});
+    api<LocationInfo>(`/devices/${id}/location`).then(setLoc).catch(() => {});
   }, [id, lastSync, d?.status, d?.name]);
 
   if (!loaded) return <p className="text-muted">Yükleniyor…</p>;
@@ -76,6 +77,16 @@ export default function DeviceDetail() {
             <CartesianGrid stroke="#232d44" vertical={false} /><XAxis dataKey="t" stroke="#8a96b2" fontSize={12} /><YAxis yAxisId="l" domain={[0, 100]} stroke="#8a96b2" fontSize={12} /><YAxis yAxisId="r" orientation="right" stroke="#8a96b2" fontSize={12} />
             <Tooltip {...tip} /><Area yAxisId="l" type="monotone" dataKey="pil" name="Pil %" stroke="#818cf8" fill="url(#g)" /><Area yAxisId="r" type="monotone" dataKey="used" name="Kullanılan GB" stroke="#34d399" fill="none" />
           </AreaChart></ResponsiveContainer></div>)}
+      </div>
+
+      <div className="card p-5">
+        <h2 className="mb-3 text-sm font-medium text-muted">Son konum</h2>
+        {!loc?.shared || loc.lat == null || loc.lon == null ? <p className="text-sm text-muted">Cihaz sahibi konum paylaşmıyor. Paylaşım yalnızca telefondaki uygulamadan açılır; yalnızca son konum tutulur, geçmiş tutulmaz.</p> : (
+          <div className="space-y-1 text-sm">
+            <div>{loc.lat.toFixed(5)}, {loc.lon.toFixed(5)}{loc.accuracy != null && <span className="text-muted"> · ±{Math.round(loc.accuracy)} m</span>}</div>
+            <div className="text-xs text-muted">Alınma: {loc.captured_at ? `${dateTime(loc.captured_at)} (${ago(loc.captured_at)})` : "—"}</div>
+            <a className="text-xs text-indigo-400 hover:underline" target="_blank" rel="noopener noreferrer" href={`https://www.openstreetmap.org/?mlat=${loc.lat}&mlon=${loc.lon}#map=16/${loc.lat}/${loc.lon}`}>Haritada aç (OpenStreetMap)</a>
+          </div>)}
       </div>
 
       <div className="card p-5">

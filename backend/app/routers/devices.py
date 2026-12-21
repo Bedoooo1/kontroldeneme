@@ -9,8 +9,8 @@ from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db import get_db
 from app.deps import current_user, owned_device
-from app.models import AuditLog, Device, DeviceApps, DeviceEvent, DeviceMetric, PairingCode, User, utcnow
-from app.schemas import (AppsOut, AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
+from app.models import AuditLog, Device, DeviceApps, DeviceEvent, DeviceLocation, DeviceMetric, PairingCode, User, utcnow
+from app.schemas import (AppsOut, LocationOut, AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
                          PairingCodeOut)
 from app.services.common import add_event, audit, device_out, is_online, push_device
 
@@ -114,6 +114,7 @@ async def revoke(request: Request, device: Device = Depends(owned_device), db: A
     device.status, device.token_hash, device.poll_hash = "revoked", None, None
     device.revoked_at = utcnow()
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
+    await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
     add_event(db, device, "revoked")
     audit(db, request, device.user_id, "device_revoked", str(device.id))
     await db.commit()
@@ -129,6 +130,7 @@ async def delete_device(request: Request, device: Device = Depends(owned_device)
     await db.execute(delete(DeviceMetric).where(DeviceMetric.device_id == device.id))
     await db.execute(delete(DeviceEvent).where(DeviceEvent.device_id == device.id))
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
+    await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
     audit(db, request, device.user_id, "device_deleted", str(device.id))
     await db.delete(device)
     await db.commit()
@@ -156,6 +158,15 @@ async def device_apps(device: Device = Depends(owned_device), db: AsyncSession =
     if row is None:
         return AppsOut(shared=False)
     return AppsOut(shared=True, updated_at=row.updated_at, apps=sorted(row.apps, key=lambda a: (a["name"] or a["package"]).lower()))
+
+
+@router.get("/devices/{device_id}/location", response_model=LocationOut)
+async def device_location(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    row = await db.get(DeviceLocation, device.id)
+    if row is None:
+        return LocationOut(shared=False)
+    return LocationOut(shared=True, lat=row.lat, lon=row.lon, accuracy=row.accuracy,
+                       captured_at=row.captured_at, updated_at=row.updated_at)
 
 
 @router.get("/audit", response_model=list[AuditOut])

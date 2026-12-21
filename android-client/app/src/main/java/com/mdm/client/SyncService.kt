@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.IBinder
 import androidx.core.app.NotificationCompat
 import androidx.core.app.ServiceCompat
@@ -36,8 +37,11 @@ class SyncService : Service() {
         val store = Store(applicationContext)
         if (store.deviceToken == null) { stopSelf(); return START_NOT_STICKY }
         createChannel()
-        ServiceCompat.startForeground(this, NOTIF_ID, notification(store),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        // Konum türü yalnızca paylaşım açık ve sistem izni verilmişken eklenir (aksi halde Android 14 hata verir).
+        if (Build.VERSION.SDK_INT >= 29 && store.shareLocation && LocationReader.granted(this))
+            type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
+        ServiceCompat.startForeground(this, NOTIF_ID, notification(store), type)
         if (job?.isActive != true) {
             job = scope.launch {
                 while (isActive && store.deviceToken != null) {

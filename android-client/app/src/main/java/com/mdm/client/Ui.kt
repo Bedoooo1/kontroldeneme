@@ -1,5 +1,6 @@
 package com.mdm.client
 
+import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -144,6 +145,15 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
     var network by remember { mutableStateOf(store.shareNetwork) }
     var apps by remember { mutableStateOf(store.shareApps) }
     var appsConfirm by remember { mutableStateOf(false) }
+    var loc by remember { mutableStateOf(store.shareLocation && LocationReader.granted(ctx)) }
+    var locConfirm by remember { mutableStateOf(false) }
+    val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
+        if (res.values.any { it }) {
+            loc = true; store.shareLocation = true
+            MainActivity.startSync(ctx)
+            scope.launch { Syncer.run(ctx, store) }
+        } else { loc = false; store.shareLocation = false }
+    }
     var confirm by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
     var notifOk by remember { mutableStateOf(ReportBuilder.notificationsGranted(ctx)) }
@@ -176,15 +186,36 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
         PrefRow("Pil bilgisi", battery) { battery = it; store.shareBattery = it }
         PrefRow("Depolama bilgisi", storage) { storage = it; store.shareStorage = it }
         PrefRow("Ağ türü (Wi-Fi/mobil)", network) { network = it; store.shareNetwork = it }
+        PrefRow("Konum (yalnızca son konum)", loc) {
+            if (it) locConfirm = true
+            else {
+                loc = false; store.shareLocation = false
+                MainActivity.startSync(ctx)
+                scope.launch { Syncer.run(ctx, store) }
+            }
+        }
         PrefRow("Yüklü uygulama listesi", apps) {
             if (it) appsConfirm = true
             else { apps = false; store.shareApps = false; scope.launch { Syncer.run(ctx, store) } }
         }
-        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Uygulama listesi varsayılan olarak kapalıdır; yalnızca siz açarsanız gönderilir ve kapatınca sunucudan silinir. Konum, dosya, fotoğraf, kamera ve ekran bu sürümde hiç paylaşılmaz; ileride eklenirse her biri ayrı onayınıza bağlı olacaktır.",
+        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Uygulama listesi varsayılan olarak kapalıdır; yalnızca siz açarsanız gönderilir ve kapatınca sunucudan silinir. Konum da varsayılan olarak kapalıdır; açarsanız yalnızca son konum tutulur (geçmiş yok) ve kapatınca silinir. Dosya, fotoğraf, kamera ve ekran bu sürümde hiç paylaşılmaz; ileride eklenirse her biri ayrı onayınıza bağlı olacaktır.",
             style = MaterialTheme.typography.bodySmall)
 
         OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Bağlantıyı kaldır") }
     }
+
+    if (locConfirm) AlertDialog(
+        onDismissRequest = { locConfirm = false },
+        title = { Text("Konumu paylaş") },
+        text = { Text("Yaklaşık 5 dakikada bir bu cihazın konumu alınır ve yönetim panelinde hesabınıza yalnızca SON konum olarak görünür; geçmiş tutulmaz. Konum kullanılırken \"Bu cihaz yönetiliyor\" bildirimi görünür. İstediğiniz an kapatabilirsiniz; kapatınca sunucudaki konum silinir. Devam ederseniz Android konum izni isteyecek.") },
+        confirmButton = {
+            TextButton(onClick = {
+                locConfirm = false
+                locLauncher.launch(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION))
+            }) { Text("Devam") }
+        },
+        dismissButton = { TextButton(onClick = { locConfirm = false }) { Text("Vazgeç") } },
+    )
 
     if (appsConfirm) AlertDialog(
         onDismissRequest = { appsConfirm = false },

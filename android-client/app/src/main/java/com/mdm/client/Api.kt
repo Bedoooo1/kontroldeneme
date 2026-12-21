@@ -84,6 +84,16 @@ class Api(private val base: String) {
         call("DELETE", "/agent/apps", headers = mapOf("Authorization" to "Bearer $token"))
     }
 
+    fun putLocation(token: String, lat: Double, lon: Double, accuracy: Float?, capturedAtMs: Long) {
+        val b = JSONObject().put("lat", lat).put("lon", lon).put("captured_at_ms", capturedAtMs)
+        if (accuracy != null) b.put("accuracy", accuracy.toDouble())
+        call("PUT", "/agent/location", b, mapOf("Authorization" to "Bearer $token"))
+    }
+
+    fun deleteLocation(token: String) {
+        call("DELETE", "/agent/location", headers = mapOf("Authorization" to "Bearer $token"))
+    }
+
     fun unpair(token: String) {
         call("POST", "/agent/unpair", headers = mapOf("Authorization" to "Bearer $token"))
     }

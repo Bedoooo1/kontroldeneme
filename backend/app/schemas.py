@@ -223,3 +223,19 @@ class AppsOut(BaseModel):
     shared: bool
     updated_at: datetime | None = None
     apps: list[AppItem] = []
+
+
+class LocationIn(BaseModel):
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    accuracy: float | None = Field(default=None, ge=0, le=100000)
+    captured_at_ms: int | None = Field(default=None, ge=0)
+
+
+class LocationOut(BaseModel):
+    shared: bool
+    lat: float | None = None
+    lon: float | None = None
+    accuracy: float | None = None
+    captured_at: datetime | None = None
+    updated_at: datetime | None = None

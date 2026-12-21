@@ -184,3 +184,30 @@ async def test_app_list_share_isolation_and_removal(client):
     await client.put("/api/agent/apps", json={"apps": apps}, headers=dh)
     await client.post(f"/api/devices/{did}/revoke", headers=h)
     assert (await client.get(f"/api/devices/{did}/apps", headers=h)).json()["shared"] is False
+
+
+async def test_location_share_isolation_validation_and_removal(client):
+    h = await make_user(client)
+    claim, tok = await pair_device(client, h)
+    did, dh = claim["device_id"], {"Authorization": f"Bearer {tok}"}
+    assert (await client.get(f"/api/devices/{did}/location", headers=h)).json()["shared"] is False
+    fut = 4102444800000  # gelecekteki zaman damgası şimdiye sıkıştırılır
+    assert (await client.put("/api/agent/location", headers=dh,
+                             json={"lat": 41.01, "lon": 28.97, "accuracy": 12.5, "captured_at_ms": fut})).status_code == 204
+    out = (await client.get(f"/api/devices/{did}/location", headers=h)).json()
+    assert out["shared"] and out["lat"] == 41.01 and out["lon"] == 28.97 and out["captured_at"] <= out["updated_at"]
+    # Üzerine yazar (geçmiş yok)
+    await client.put("/api/agent/location", headers=dh, json={"lat": 40.0, "lon": 29.0})
+    assert (await client.get(f"/api/devices/{did}/location", headers=h)).json()["lat"] == 40.0
+    # Geçersiz değerler, yetkisiz ve başka kullanıcı
+    assert (await client.put("/api/agent/location", headers=dh, json={"lat": 91, "lon": 0})).status_code == 422
+    assert (await client.put("/api/agent/location", headers=dh, json={"lat": 0, "lon": 181})).status_code == 422
+    assert (await client.put("/api/agent/location", headers=h, json={"lat": 1, "lon": 1})).status_code == 401
+    h2 = await make_user(client, email="b@example.com")
+    assert (await client.get(f"/api/devices/{did}/location", headers=h2)).status_code == 404
+    # Paylaşım kapatılınca ve bağlantı iptalinde silinir
+    assert (await client.delete("/api/agent/location", headers=dh)).status_code == 204
+    assert (await client.get(f"/api/devices/{did}/location", headers=h)).json()["shared"] is False
+    await client.put("/api/agent/location", headers=dh, json={"lat": 1, "lon": 1})
+    await client.post(f"/api/devices/{did}/revoke", headers=h)
+    assert (await client.get(f"/api/devices/{did}/location", headers=h)).json()["shared"] is False
