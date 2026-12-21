@@ -1,8 +1,14 @@
 package com.mdm.client
 
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.RequestBody
+import okio.BufferedSink
+import okio.source
+import java.io.InputStream
+import java.net.URLEncoder
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.io.IOException
@@ -92,6 +98,22 @@ class Api(private val base: String) {
 
     fun deleteLocation(token: String) {
         call("DELETE", "/agent/location", headers = mapOf("Authorization" to "Bearer $token"))
+    }
+
+    /** Kullanıcının seçtiği TEK dosyayı akış olarak gönderir (belleğe tamamen yüklenmez). */
+    fun uploadFile(token: String, name: String, mime: String, length: Long, open: () -> InputStream) {
+        val body = object : RequestBody() {
+            override fun contentType() = mime.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
+            override fun contentLength() = length
+            override fun writeTo(sink: BufferedSink) { open().use { sink.writeAll(it.source()) } }
+        }
+        val req = Request.Builder().url("$base/api/agent/files").put(body)
+            .header("Authorization", "Bearer $token")
+            .header("X-File-Name", URLEncoder.encode(name, "UTF-8").replace("+", "%20")).build()
+        client.newBuilder().writeTimeout(120, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+            .newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw ApiException(r.code, detail(r.body?.string().orEmpty()) ?: "Sunucu hatası (${r.code})")
+            }
     }
 
     fun unpair(token: String) {

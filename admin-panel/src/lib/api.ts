@@ -18,6 +18,7 @@ export interface Metric { ts: string; battery_level: number | null; storage_free
 export interface AppItem { package: string; name: string; version: string }
 export interface AppsList { shared: boolean; updated_at: string | null; apps: AppItem[] }
 export interface LocationInfo { shared: boolean; lat: number | null; lon: number | null; accuracy: number | null; captured_at: string | null; updated_at: string | null }
+export interface FileItem { id: string; name: string; mime: string; size: number; created_at: string }
 export interface AuditEntry { id: number; action: string; target: string; ip: string; created_at: string }
 export interface SessionInfo { id: string; user_agent: string; ip: string; created_at: string; last_used_at: string; current: boolean }
 export interface TokenResponse { access_token: string | null; expires_in: number | null; user: User | null; mfa_required: boolean; mfa_token: string | null }
@@ -66,6 +67,16 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
   }
   if (!r.ok) throw new ApiError(r.status, errorMessage(await r.json().catch(() => null), r.status));
   return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
+}
+
+/** Kimlik doğrulamalı dosya indirir (tarayıcı bağlantısı Authorization başlığı gönderemez). */
+export async function downloadFile(path: string, filename: string, retry = true): Promise<void> {
+  const r = await fetch(`/api${path}`, { credentials: "include", headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
+  if (r.status === 401 && retry && accessToken && (await refreshSession())) return downloadFile(path, filename, false);
+  if (!r.ok) throw new ApiError(r.status, errorMessage(await r.json().catch(() => null), r.status));
+  const url = URL.createObjectURL(await r.blob());
+  const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10_000);
 }
 
 export const logoutRequest = () =>

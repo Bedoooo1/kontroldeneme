@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     mfa_token_ttl_minutes: int = 5
     pairing_ttl_minutes: int = 10
     pending_claim_ttl_minutes: int = 10
+    # Cihazdan aktarılan dosyalar (veritabanında saklanır; ek volume/izin gerekmez)
+    max_file_bytes: int = 25 * 1024 * 1024
+    device_file_quota_bytes: int = 200 * 1024 * 1024
+    max_files_per_device: int = 100
     reset_ttl_minutes: int = 30
     online_window_seconds: int = 120
 

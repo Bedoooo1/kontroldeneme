@@ -147,6 +147,12 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
     var appsConfirm by remember { mutableStateOf(false) }
     var loc by remember { mutableStateOf(store.shareLocation && LocationReader.granted(ctx)) }
     var locConfirm by remember { mutableStateOf(false) }
+    var picked by remember { mutableStateOf<List<Picked>>(emptyList()) }
+    var sending by remember { mutableStateOf(false) }
+    var sendMsg by remember { mutableStateOf<String?>(null) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        if (uris.isNotEmpty()) picked = uris.take(FileSender.MAX_FILES).map { FileSender.describe(ctx, it) }
+    }
     val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.any { it }) {
             loc = true; store.shareLocation = true
@@ -198,11 +204,36 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
             if (it) appsConfirm = true
             else { apps = false; store.shareApps = false; scope.launch { Syncer.run(ctx, store) } }
         }
-        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Uygulama listesi varsayılan olarak kapalıdır; yalnızca siz açarsanız gönderilir ve kapatınca sunucudan silinir. Konum da varsayılan olarak kapalıdır; açarsanız yalnızca son konum tutulur (geçmiş yok) ve kapatınca silinir. Dosya, fotoğraf, kamera ve ekran bu sürümde hiç paylaşılmaz; ileride eklenirse her biri ayrı onayınıza bağlı olacaktır.",
+        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Uygulama listesi varsayılan olarak kapalıdır; yalnızca siz açarsanız gönderilir ve kapatınca sunucudan silinir. Konum da varsayılan olarak kapalıdır; açarsanız yalnızca son konum tutulur (geçmiş yok) ve kapatınca silinir. Dosyalar yalnızca sizin elle seçip onaylayarak göndereceğiniz kadarıyla paylaşılır. Kamera ve ekran bu sürümde hiç paylaşılmaz; ileride eklenirse her biri ayrı onayınıza bağlı olacaktır.",
             style = MaterialTheme.typography.bodySmall)
+
+        Text("Dosya gönder", style = MaterialTheme.typography.titleMedium)
+        Text("Yalnızca sizin seçtiğiniz dosyalar ve fotoğraflar, göndermeden önce listelenip onayınız alınarak gönderilir. Uygulama depolamayı tarayamaz.",
+            style = MaterialTheme.typography.bodySmall)
+        OutlinedButton(enabled = !sending, modifier = Modifier.fillMaxWidth(), onClick = { picker.launch(arrayOf("*/*")) }) {
+            Text(if (sending) "Gönderiliyor…" else "Dosya veya fotoğraf seç")
+        }
+        sendMsg?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
 
         OutlinedButton(onClick = { confirm = true }, modifier = Modifier.fillMaxWidth()) { Text("Bağlantıyı kaldır") }
     }
+
+    if (picked.isNotEmpty()) AlertDialog(
+        onDismissRequest = { picked = emptyList() },
+        title = { Text("${picked.size} dosya gönderilsin mi?") },
+        text = {
+            Text(picked.take(8).joinToString("\n") { "• ${it.name} (${FileSender.readable(it.size)})" } +
+                (if (picked.size > 8) "\n… ve ${picked.size - 8} dosya daha" else "") +
+                "\n\nBu dosyalar yönetim panelinde hesabınıza görünür ve oradan indirilebilir.")
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                val items = picked; picked = emptyList()
+                scope.launch { sending = true; sendMsg = null; sendMsg = FileSender.send(ctx, store, items); sending = false }
+            }) { Text("Gönder") }
+        },
+        dismissButton = { TextButton(onClick = { picked = emptyList() }) { Text("Vazgeç") } },
+    )
 
     if (locConfirm) AlertDialog(
         onDismissRequest = { locConfirm = false },

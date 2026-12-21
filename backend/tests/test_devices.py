@@ -211,3 +211,37 @@ async def test_location_share_isolation_validation_and_removal(client):
     await client.put("/api/agent/location", headers=dh, json={"lat": 1, "lon": 1})
     await client.post(f"/api/devices/{did}/revoke", headers=h)
     assert (await client.get(f"/api/devices/{did}/location", headers=h)).json()["shared"] is False
+
+
+async def test_file_upload_download_isolation_limits(client):
+    h = await make_user(client)
+    claim, tok = await pair_device(client, h)
+    did, dh = claim["device_id"], {"Authorization": f"Bearer {tok}"}
+    data = b"merhaba dunya" * 100
+    r = await client.put("/api/agent/files", content=data, headers={**dh, "X-File-Name": "..%2F..%2Fetc%2Frapor%C3%BC.txt",
+                                                                      "Content-Type": "text/plain"})
+    assert r.status_code == 201, r.text
+    f = r.json()
+    assert "/" not in f["name"] and "\\" not in f["name"] and f["size"] == len(data)
+    listing = (await client.get(f"/api/devices/{did}/files", headers=h)).json()
+    assert [x["id"] for x in listing] == [f["id"]] and "data" not in listing[0]
+    dl = await client.get(f"/api/devices/{did}/files/{f['id']}", headers=h)
+    assert dl.status_code == 200 and dl.content == data
+    assert dl.headers["content-type"] == "application/octet-stream" and "attachment" in dl.headers["content-disposition"]
+    # Başka kullanıcı: 404; cihaz tokenı panel ucunu kullanamaz; panel tokenı yükleyemez
+    h2 = await make_user(client, email="b@example.com")
+    assert (await client.get(f"/api/devices/{did}/files/{f['id']}", headers=h2)).status_code == 404
+    assert (await client.get(f"/api/devices/{did}/files", headers=h2)).status_code == 404
+    assert (await client.get(f"/api/devices/{did}/files/{f['id']}", headers=dh)).status_code == 401
+    assert (await client.put("/api/agent/files", content=b"x", headers=h)).status_code == 401
+    # Boş gövde ve boyut sınırı
+    assert (await client.put("/api/agent/files", content=b"", headers=dh)).status_code == 422
+    from app.core.config import get_settings
+    st = get_settings(); old = st.max_file_bytes; st.max_file_bytes = 10
+    try:
+        assert (await client.put("/api/agent/files", content=b"x" * 11, headers=dh)).status_code == 413
+    finally:
+        st.max_file_bytes = old
+    # Silme
+    assert (await client.delete(f"/api/devices/{did}/files/{f['id']}", headers=h)).status_code == 204
+    assert (await client.get(f"/api/devices/{did}/files/{f['id']}", headers=h)).status_code == 404

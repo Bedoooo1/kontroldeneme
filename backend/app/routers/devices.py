@@ -1,16 +1,20 @@
 from datetime import timedelta
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+import re
+import uuid as _uuid
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import undefer
 
 from app.core import security as sec
 from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db import get_db
 from app.deps import current_user, owned_device
-from app.models import AuditLog, Device, DeviceApps, DeviceEvent, DeviceLocation, DeviceMetric, PairingCode, User, utcnow
-from app.schemas import (AppsOut, LocationOut, AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
+from app.models import AuditLog, Device, DeviceApps, DeviceEvent, DeviceFile, DeviceLocation, DeviceMetric, PairingCode, User, utcnow
+from app.schemas import (AppsOut, FileOut, LocationOut, AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
                          PairingCodeOut)
 from app.services.common import add_event, audit, device_out, is_online, push_device
 
@@ -131,6 +135,7 @@ async def delete_device(request: Request, device: Device = Depends(owned_device)
     await db.execute(delete(DeviceEvent).where(DeviceEvent.device_id == device.id))
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
     await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
+    await db.execute(delete(DeviceFile).where(DeviceFile.device_id == device.id))
     audit(db, request, device.user_id, "device_deleted", str(device.id))
     await db.delete(device)
     await db.commit()
@@ -167,6 +172,44 @@ async def device_location(device: Device = Depends(owned_device), db: AsyncSessi
         return LocationOut(shared=False)
     return LocationOut(shared=True, lat=row.lat, lon=row.lon, accuracy=row.accuracy,
                        captured_at=row.captured_at, updated_at=row.updated_at)
+
+
+@router.get("/devices/{device_id}/files", response_model=list[FileOut])
+async def list_files(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    return (await db.scalars(select(DeviceFile).where(DeviceFile.device_id == device.id)
+                             .order_by(DeviceFile.created_at.desc()))).all()
+
+
+async def _file_of(db: AsyncSession, device: Device, file_id: _uuid.UUID, with_data: bool = False) -> DeviceFile:
+    q = select(DeviceFile).where(DeviceFile.id == file_id, DeviceFile.device_id == device.id)
+    if with_data:
+        q = q.options(undefer(DeviceFile.data))
+    row = await db.scalar(q)
+    if row is None:
+        raise HTTPException(404, "Dosya bulunamadı.")
+    return row
+
+
+@router.get("/devices/{device_id}/files/{file_id}")
+async def download_file(file_id: _uuid.UUID, request: Request, device: Device = Depends(owned_device),
+                        db: AsyncSession = Depends(get_db)):
+    row = await _file_of(db, device, file_id, with_data=True)
+    safe = re.sub(r'[^\w.\- ]', "_", row.name) or "dosya"
+    audit(db, request, device.user_id, "file_downloaded", str(row.id))
+    await db.commit()
+    # Her zaman indirme olarak ve sabit türle sunulur: tarayıcıda içerik çalıştırılmaz.
+    return Response(content=row.data, media_type="application/octet-stream",
+                    headers={"Content-Disposition": f'attachment; filename="{safe}"',
+                             "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+
+
+@router.delete("/devices/{device_id}/files/{file_id}", status_code=204)
+async def delete_file(file_id: _uuid.UUID, request: Request, device: Device = Depends(owned_device),
+                      db: AsyncSession = Depends(get_db)):
+    row = await _file_of(db, device, file_id)
+    await db.delete(row)
+    audit(db, request, device.user_id, "file_deleted", str(file_id))
+    await db.commit()
 
 
 @router.get("/audit", response_model=list[AuditOut])

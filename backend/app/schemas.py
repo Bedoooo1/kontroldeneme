@@ -239,3 +239,12 @@ class LocationOut(BaseModel):
     accuracy: float | None = None
     captured_at: datetime | None = None
     updated_at: datetime | None = None
+
+
+class FileOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    name: str
+    mime: str
+    size: int
+    created_at: datetime

@@ -1,10 +1,12 @@
 """Android istemcisinin kullandığı uçlar. Cihaz yalnızca kullanıcı panelde onaylayınca token alır."""
 import hmac
+import re
 import uuid
+from urllib.parse import unquote
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import security as sec
@@ -12,8 +14,8 @@ from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db import get_db
 from app.deps import current_device
-from app.models import Device, DeviceApps, DeviceLocation, DeviceMetric, PairingCode, utcnow
-from app.schemas import AppsIn, LocationIn, PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
+from app.models import Device, DeviceApps, DeviceFile, DeviceLocation, DeviceMetric, PairingCode, utcnow
+from app.schemas import AppsIn, FileOut, LocationIn, PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
 from app.services.common import add_event, audit, push_device
 
 s = get_settings()
@@ -161,3 +163,40 @@ async def put_location(body: LocationIn, device: Device = Depends(current_device
 async def delete_location(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
     await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
     await db.commit()
+
+
+def _clean_name(raw: str) -> str:
+    name = re.sub(r"[\x00-\x1f\x7f\\/]", "_", unquote(raw)).strip().strip(".")
+    return name[:200] or "dosya"
+
+
+@router.put("/files", status_code=201, response_model=FileOut,
+            dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def put_file(request: Request, device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    """Cihaz sahibinin telefondan seçtiği TEK dosyayı alır (ham gövde; adı X-File-Name başlığında).
+    Cihaz arka planda dosya tarayıp gönderemez: bu uç yalnızca uygulamadaki açık seçim akışından çağrılır."""
+    limit = s.max_file_bytes
+    cl = request.headers.get("content-length")
+    if cl and cl.isdigit() and int(cl) > limit:
+        raise HTTPException(413, f"Dosya en fazla {limit // (1024 * 1024)} MB olabilir.")
+    chunks: list[bytes] = []
+    total = 0
+    async for chunk in request.stream():
+        total += len(chunk)
+        if total > limit:
+            raise HTTPException(413, f"Dosya en fazla {limit // (1024 * 1024)} MB olabilir.")
+        chunks.append(chunk)
+    if total == 0:
+        raise HTTPException(422, "Boş dosya gönderilemez.")
+    used, count = (await db.execute(select(func.coalesce(func.sum(DeviceFile.size), 0), func.count(DeviceFile.id))
+                                    .where(DeviceFile.device_id == device.id))).one()
+    if count >= s.max_files_per_device or used + total > s.device_file_quota_bytes:
+        raise HTTPException(409, "Bu cihaz için dosya kotası doldu. Panelden eski dosyaları silin.")
+    row = DeviceFile(device_id=device.id, user_id=device.user_id, name=_clean_name(request.headers.get("x-file-name", "")),
+                     mime=(request.headers.get("content-type") or "application/octet-stream")[:127],
+                     size=total, data=b"".join(chunks))
+    db.add(row)
+    add_event(db, device, "file_received", f"{row.name} ({total} bayt)")
+    await db.commit()
+    await push_device(device)
+    return row
