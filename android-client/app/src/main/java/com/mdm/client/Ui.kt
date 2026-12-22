@@ -90,7 +90,7 @@ private fun PairScreen(store: Store) {
                         }
                         store.serverUrl = base; store.deviceId = claim.deviceId; store.pollSecret = claim.pollSecret
                         AppState.screen = Screen.WAITING
-                    } catch (e: Exception) { error = e.friendly() } finally { busy = false }
+                    } catch (e: Exception) { error = e.friendly("E") } finally { busy = false }
                 }
             },
         ) { Text(if (busy) "Bağlanılıyor…" else "Eşleştir") }
@@ -120,7 +120,7 @@ private fun WaitingScreen(store: Store, onPaired: () -> Unit) {
                 }
             } catch (e: ApiException) {
                 if (e.code == 404) return@LaunchedEffect back("Eşleştirme bulunamadı. Yeniden deneyin.")
-                info = e.friendly()
+                info = e.friendly("E")
             } catch (e: IOException) { info = "Sunucuya ulaşılamıyor, tekrar denenecek…" }
             delay(3000)
         }

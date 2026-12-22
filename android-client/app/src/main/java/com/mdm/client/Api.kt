@@ -17,6 +17,9 @@ import java.util.concurrent.TimeUnit
 
 class ApiException(val code: Int, message: String) : Exception(message)
 
+/** Uygulamanın kendi ürettiği, kodu belli hatalar (bkz. HATA_KODLARI.md). */
+class AppError(val errCode: String, message: String) : Exception(message)
+
 data class PairClaim(val deviceId: String, val pollSecret: String)
 data class PairStatus(val status: String, val token: String?)
 
@@ -121,9 +124,17 @@ class Api(private val base: String) {
     }
 }
 
-fun Exception.friendly(): String = when (this) {
-    is ApiException -> message ?: "Sunucu hatası"
-    is IllegalArgumentException -> message ?: "Geçersiz değer"
-    is IOException -> "Sunucuya ulaşılamadı. Adresi ve ağ bağlantısını kontrol edin."
-    else -> "Beklenmeyen hata"
+/**
+ * Kullanıcıya gösterilen hata metni + "Kod". Alan harfleri: E eşleştirme, S eşitleme, U uygulama listesi,
+ * L konum, D dosya. HTTP hatalarında kod "<alan>-<HTTP durumu>", ağ hatasında "<alan>-AG".
+ */
+fun Exception.friendly(area: String = "S"): String {
+    val (text, code) = when (this) {
+        is AppError -> (message ?: "Hata") to errCode
+        is ApiException -> (message ?: "Sunucu hatası") to "$area-$code"
+        is IllegalArgumentException -> (message ?: "Geçersiz değer") to "$area-GECERSIZ"
+        is IOException -> "Sunucuya ulaşılamadı. Adresi ve ağ bağlantısını kontrol edin." to "$area-AG"
+        else -> "Beklenmeyen hata" to "$area-HATA:${javaClass.simpleName}"
+    }
+    return "$text (Kod: $code)"
 }

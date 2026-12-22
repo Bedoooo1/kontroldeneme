@@ -65,7 +65,7 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
     if (await refreshSession()) return api<T>(path, init, false);
     accessToken = null; onAuthLost();
   }
-  if (!r.ok) throw new ApiError(r.status, errorMessage(await r.json().catch(() => null), r.status));
+  if (!r.ok) throw new ApiError(r.status, `${errorMessage(await r.json().catch(() => null), r.status)} (Kod: P-${r.status})`);
   return r.status === 204 ? (undefined as T) : ((await r.json()) as T);
 }
 
@@ -73,7 +73,7 @@ export async function api<T>(path: string, init: RequestInit & { json?: unknown 
 export async function downloadFile(path: string, filename: string, retry = true): Promise<void> {
   const r = await fetch(`/api${path}`, { credentials: "include", headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : {} });
   if (r.status === 401 && retry && accessToken && (await refreshSession())) return downloadFile(path, filename, false);
-  if (!r.ok) throw new ApiError(r.status, errorMessage(await r.json().catch(() => null), r.status));
+  if (!r.ok) throw new ApiError(r.status, `${errorMessage(await r.json().catch(() => null), r.status)} (Kod: P-D-${r.status})`);
   const url = URL.createObjectURL(await r.blob());
   const a = document.createElement("a"); a.href = url; a.download = filename; document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 10_000);

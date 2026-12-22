@@ -33,26 +33,48 @@ object FileSender {
         else -> "%.1f MB".format(bytes / 1048576.0)
     }
 
+    /** İçeriği önce geçici dosyaya kopyalar: boyutu bilmeyen sağlayıcılarda da çalışır ve gönderilen uzunluk kesin olur. */
+    private fun stage(ctx: Context, p: Picked): java.io.File {
+        val tmp = java.io.File.createTempFile("up", null, ctx.cacheDir)
+        try {
+            val input = ctx.contentResolver.openInputStream(p.uri) ?: throw AppError("D-ACMA", "Dosya açılamadı")
+            var n = 0L
+            input.use { ins ->
+                tmp.outputStream().use { out ->
+                    val buf = ByteArray(64 * 1024)
+                    while (true) {
+                        val r = ins.read(buf)
+                        if (r < 0) break
+                        n += r
+                        if (n > MAX_BYTES) throw AppError("D-BOYUT", "25 MB sınırını aşıyor")
+                        out.write(buf, 0, r)
+                    }
+                }
+            }
+            if (n == 0L) throw AppError("D-BOS", "Dosya boş")
+            return tmp
+        } catch (e: Exception) { tmp.delete(); throw e }
+    }
+
     suspend fun send(ctx: Context, store: Store, items: List<Picked>): String = withContext(Dispatchers.IO) {
         val token = store.deviceToken; val server = store.serverUrl
-        if (token == null || server == null) return@withContext "Bağlantı yok."
+        if (token == null || server == null) return@withContext "Bağlantı yok (Kod: D-BAGLANTI-YOK)."
         val api = Api(server)
         var ok = 0
         val problems = mutableListOf<String>()
         for (p in items) {
-            if (p.size <= 0 || p.size > MAX_BYTES) {
-                problems += "${p.name}: boş, okunamadı ya da 25 MB sınırını aşıyor"; continue
-            }
+            var tmp: java.io.File? = null
             try {
+                tmp = stage(ctx, p)
                 val mime = ctx.contentResolver.getType(p.uri) ?: "application/octet-stream"
-                api.uploadFile(token, p.name, mime, p.size) {
-                    ctx.contentResolver.openInputStream(p.uri) ?: throw IOException("Dosya açılamadı")
-                }
+                val file = tmp
+                api.uploadFile(token, p.name, mime, file.length()) { file.inputStream() }
                 ok++
-            } catch (e: Exception) { problems += "${p.name}: ${e.friendly()}" }
+            } catch (e: Exception) { problems += "${p.name}: ${e.friendly("D")}" }
+            finally { tmp?.delete() }
         }
         buildString {
-            append("$ok dosya gönderildi.")
+            append("Gönderilen: $ok / ${items.size}")
             if (problems.isNotEmpty()) append("\nGönderilemeyenler:\n" + problems.joinToString("\n"))
         }
     }

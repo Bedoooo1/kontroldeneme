@@ -20,6 +20,9 @@ Yeni oturumda önce bu dosyayı, sonra README.md ve ARCHITECTURE.md'yi oku. Kull
 - **5d Canlı oturumlar (kamera/ekran)** — EN SON ve en riskli: her oturum telefonda anlık onay ister, görünür gösterge, istediği an sonlandırma; ekran için MediaProjection onayı. Gerekirse kapsam daraltılır; bitmemiş özellik bitmiş gibi sunulmaz.
 - **Faz 6** — güvenlik gözden geçirme, Alembic, Redis (rate limit/hub), SMTP, cihaz token döndürme, boot sonrası servis, release imzası, production build.
 
+## Hata kodları
+Android ve panel hata mesajları `(Kod: ...)` ile biter; anlamları `HATA_KODLARI.md` içinde. Kullanıcı kodu yazınca o tablodan çözüm bul. Yeni özellik eklerken hataları `friendly("<ALAN>")` ya da `AppError("<KOD>", ...)` ile üret ve tabloya ekle.
+
 ## Bilinen eksikler (dürüst liste)
 - Alembic, Redis, SMTP yok; oturum açıkken parola değiştirme ucu yok; cihaz token'ı süresiz.
 - Android: açılışta servis kendiliğinden başlamaz; release imzası yok (yalnız debug APK, cleartext http yalnız debug).

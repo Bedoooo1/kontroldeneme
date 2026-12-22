@@ -93,11 +93,13 @@ object Syncer {
     private const val APPS_REFRESH_MS = 6 * 60 * 60 * 1000L
 
     /** Ek verilerin hatası ana eşitlemeyi bozmaz; 401 ise bağlantı kaldırılmıştır ve yukarı fırlatılır. */
-    private suspend fun extra(label: String, block: suspend () -> Unit) {
+    private suspend fun extra(area: String, label: String, block: suspend () -> Unit) {
         try { block() } catch (e: ApiException) {
             if (e.code == 401) throw e
-            AppState.syncError = "$label gönderilemedi: ${e.friendly()}"
-        } catch (e: IOException) { AppState.syncError = "$label gönderilemedi: ${e.friendly()}" }
+            AppState.syncError = "$label gönderilemedi: ${e.friendly(area)}"
+        } catch (e: IOException) { AppState.syncError = "$label gönderilemedi: ${e.friendly(area)}"
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) { AppState.syncError = "$label gönderilemedi: ${e.friendly(area)}" }
     }
 
     private const val LOC_INTERVAL_MS = 5 * 60 * 1000L
@@ -143,17 +145,17 @@ object Syncer {
             store.lastSync = System.currentTimeMillis()
             AppState.lastSync = store.lastSync
             AppState.syncError = null
-            extra("Uygulama listesi") { syncApps(ctx, store, api, token) }
-            extra("Konum") { syncLocation(ctx, store, api, token) }
+            extra("U", "Uygulama listesi") { syncApps(ctx, store, api, token) }
+            extra("L", "Konum") { syncLocation(ctx, store, api, token) }
         } catch (e: ApiException) {
             if (e.code == 401) {
                 store.clearAll()
                 ctx.stopService(Intent(ctx, SyncService::class.java))
                 AppState.message = "Bağlantı panelden kaldırıldı. Yeniden eşleştirmeniz gerekir."
                 AppState.screen = Screen.PAIR
-            } else AppState.syncError = e.friendly()
+            } else AppState.syncError = e.friendly("S")
         } catch (e: IOException) {
-            AppState.syncError = e.friendly()
+            AppState.syncError = e.friendly("S")
         }
     }
 }
