@@ -6,7 +6,13 @@ import androidx.core.content.FileProvider
 import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -198,7 +204,10 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
                 Text("Sunucu: ${store.serverUrl}")
                 Text("Son eşitleme: " + if (AppState.lastSync > 0) fmt.format(Date(AppState.lastSync)) else "henüz yok")
                 val err = AppState.syncError
-                if (err == null) Text("Bağlantı durumu: bağlı") else Text("Bağlantı sorunu: $err", color = MaterialTheme.colorScheme.error)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Box(Modifier.size(10.dp).clip(CircleShape).background(if (err == null) Color(0xFF4ADE80) else Color(0xFFF87171)))
+                    if (err == null) Text("Bağlı") else Text("Bağlantı sorunu: $err", color = MaterialTheme.colorScheme.error)
+                }
             }
         }
         if (!notifOk) {
@@ -233,7 +242,7 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
                         }) { Text(if (req.kind == "photo") "Fotoğraf çek" else "Dosya seç") }
                         OutlinedButton(onClick = {
                             scope.launch {
-                                try { withContext(Dispatchers.IO) { Api(store.serverUrl!!).declineRequest(store.deviceToken!!, req.id) } }
+                                try { withContext(Dispatchers.IO) { Api(store.serverUrl!!).declineRequest(store.deviceToken!!, req.id) }; store.addLog("İstek reddedildi") }
                                 catch (e: Exception) { sendMsg = "Reddedilemedi: ${e.friendly("I")}" }
                                 Syncer.run(ctx, store)
                             }
@@ -244,9 +253,9 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
         }
 
         Text("Veri paylaşım tercihleri", style = MaterialTheme.typography.titleMedium)
-        PrefRow("Pil bilgisi", battery) { battery = it; store.shareBattery = it }
-        PrefRow("Depolama bilgisi", storage) { storage = it; store.shareStorage = it }
-        PrefRow("Ağ türü (Wi-Fi/mobil)", network) { network = it; store.shareNetwork = it }
+        PrefRow("Pil bilgisi", battery) { battery = it; store.shareBattery = it; store.addLog("Pil bilgisi paylaşımı ${if (it) "açıldı" else "kapatıldı"}") }
+        PrefRow("Depolama bilgisi", storage) { storage = it; store.shareStorage = it; store.addLog("Depolama bilgisi paylaşımı ${if (it) "açıldı" else "kapatıldı"}") }
+        PrefRow("Ağ türü (Wi-Fi/mobil)", network) { network = it; store.shareNetwork = it; store.addLog("Ağ türü paylaşımı ${if (it) "açıldı" else "kapatıldı"}") }
         PrefRow("Konum (yalnızca son konum)", loc) {
             if (it) locConfirm = true
             else {
@@ -261,6 +270,17 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
         }
         Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Uygulama listesi varsayılan olarak kapalıdır; yalnızca siz açarsanız gönderilir ve kapatınca sunucudan silinir. Konum da varsayılan olarak kapalıdır; açarsanız yalnızca son konum tutulur (geçmiş yok) ve kapatınca silinir. Dosyalar yalnızca sizin elle seçip onaylayarak göndereceğiniz kadarıyla paylaşılır. Panel fotoğraf ya da dosya isteyebilir; bu yalnızca bildirim olarak görünür, siz kabul edip kendiniz çekmeden/seçmeden hiçbir şey gönderilmez. Kamera arka planda çalışmaz, ekran paylaşımı yoktur.",
             style = MaterialTheme.typography.bodySmall)
+
+        if (AppState.activity.isNotEmpty()) {
+            Text("Son etkinlikler (bu cihazda tutulur)", style = MaterialTheme.typography.titleMedium)
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    AppState.activity.forEach { (ts, text) ->
+                        Text("${SimpleDateFormat("dd.MM HH:mm", Locale("tr", "TR")).format(Date(ts))}  $text", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
+        }
 
         Text("Dosya gönder", style = MaterialTheme.typography.titleMedium)
         Text("Yalnızca sizin seçtiğiniz dosyalar ve fotoğraflar, göndermeden önce listelenip onayınız alınarak gönderilir. Uygulama depolamayı tarayamaz.",

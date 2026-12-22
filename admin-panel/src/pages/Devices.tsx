@@ -3,7 +3,7 @@ import { Link } from "react-router-dom";
 import { api, ApiError, type Device } from "../lib/api";
 import { BatteryBar, ErrorText, Modal, StatusBadge, StorageBar } from "../components/ui";
 import { useDevices } from "../lib/devices";
-import { ago } from "../lib/format";
+import { ago, PERMISSION_LABELS } from "../lib/format";
 
 function PairModal({ onClose }: { onClose: () => void }) {
   const [data, setData] = useState<{ code: string; expires_at: string } | null>(null);
@@ -53,6 +53,15 @@ export default function Devices() {
   const [pair, setPair] = useState(false);
   const pending = devices.filter((d) => d.status === "pending");
   const rest = devices.filter((d) => d.status !== "pending");
+  const [q, setQ] = useState(""); const [filter, setFilter] = useState<"all" | "online" | "offline" | "low">("all");
+  const [sort, setSort] = useState<"name" | "seen" | "battery">("name");
+  const shown = rest
+    .filter((d) => `${d.name} ${d.manufacturer} ${d.model}`.toLowerCase().includes(q.trim().toLowerCase()))
+    .filter((d) => filter === "all" || (filter === "online" && d.online) || (filter === "offline" && !d.online)
+      || (filter === "low" && d.battery_level != null && d.battery_level < 20))
+    .sort((a, b) => sort === "name" ? a.name.localeCompare(b.name, "tr")
+      : sort === "seen" ? (new Date(b.last_seen_at ?? 0).getTime() - new Date(a.last_seen_at ?? 0).getTime())
+      : (a.battery_level ?? 101) - (b.battery_level ?? 101));
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -60,11 +69,21 @@ export default function Devices() {
         <button className="btn-primary" onClick={() => setPair(true)}>+ Yeni cihaz ekle</button>
       </div>
       {pending.map((d) => <PendingCard key={d.id} d={d} onDone={reload} />)}
+      {rest.length > 1 && (
+        <div className="flex flex-wrap items-center gap-2">
+          <input className="input max-w-xs" placeholder="Cihaz ara…" value={q} onChange={(e) => setQ(e.target.value)} />
+          {([["all", "Tümü"], ["online", "Çevrimiçi"], ["offline", "Çevrimdışı"], ["low", "Düşük pil"]] as const).map(([k, label]) => (
+            <button key={k} onClick={() => setFilter(k)} className={`rounded-full px-3 py-1 text-xs transition ${filter === k ? "bg-brand text-white" : "bg-panel2 text-muted hover:text-text"}`}>{label}</button>))}
+          <select className="input ml-auto w-auto" value={sort} onChange={(e) => setSort(e.target.value as typeof sort)}>
+            <option value="name">Ada göre</option><option value="seen">Son bağlantı</option><option value="battery">Pile göre</option>
+          </select>
+        </div>)}
       {!loaded ? <p className="text-muted">Yükleniyor…</p> : rest.length === 0 ? (
         <div className="card p-10 text-center text-muted">Henüz bağlı cihaz yok. “Yeni cihaz ekle” ile başlayın.</div>
       ) : (
         <div className="grid gap-4 md:grid-cols-2">
-          {rest.map((d) => (
+          {shown.length === 0 && <div className="card p-6 text-center text-sm text-muted md:col-span-2">Bu filtreyle eşleşen cihaz yok.</div>}
+          {shown.map((d) => (
             <Link key={d.id} to={`/devices/${d.id}`} className="card p-5 transition hover:-translate-y-0.5 hover:border-brand/60">
               <div className="flex items-start justify-between gap-2"><div className="min-w-0"><div className="truncate text-lg font-medium">{d.name}</div><div className="text-xs text-muted">{d.manufacturer} {d.model} · Android {d.android_version || "?"}</div></div><StatusBadge device={d} /></div>
               <div className="mt-4 grid grid-cols-2 gap-4 text-sm">
@@ -73,6 +92,11 @@ export default function Devices() {
                 <div><div className="label">Ağ</div>{d.network_type ?? "—"}</div>
                 <div><div className="label">Son bağlantı</div>{ago(d.last_seen_at)}</div>
               </div>
+              {d.status === "active" && (
+                <div className="mt-3 flex flex-wrap gap-1.5 text-xs">
+                  {Object.entries(d.permissions).filter(([k, v]) => v && ["location", "app_list"].includes(k)).map(([k]) => (
+                    <span key={k} className="rounded-full bg-brand/15 px-2 py-0.5 text-brand2">{PERMISSION_LABELS[k] ?? k} paylaşılıyor</span>))}
+                </div>)}
             </Link>))}
         </div>)}
       {pair && <PairModal onClose={() => setPair(false)} />}

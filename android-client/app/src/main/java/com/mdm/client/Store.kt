@@ -85,12 +85,25 @@ class Store(context: Context) {
         get() = prefs.getStringSet("seen_requests", emptySet()) ?: emptySet()
         set(v) = prefs.edit { putStringSet("seen_requests", v) }
 
+    /** Cihazda tutulan, kullanıcının "neler paylaşıldı" şeffaflık günlüğü (son 30 kayıt). */
+    fun addLog(text: String) {
+        val lines = (prefs.getString("activity", "") ?: "").lines().filter { it.isNotBlank() }
+        val updated = (listOf("${System.currentTimeMillis()}|${text.replace('\n', ' ')}") + lines).take(30)
+        prefs.edit { putString("activity", updated.joinToString("\n")) }
+        AppState.activity = recentLog()
+    }
+
+    fun recentLog(n: Int = 8): List<Pair<Long, String>> =
+        (prefs.getString("activity", "") ?: "").lines().filter { it.contains('|') }.take(n).map {
+            (it.substringBefore('|').toLongOrNull() ?: 0L) to it.substringAfter('|')
+        }
+
     fun clearPairing() = prefs.edit { remove("device_id"); remove("poll_secret") }
 
     /** Bağlantıyı tamamen unutur (sunucu adresi kolaylık için kalır). */
     fun clearAll() = prefs.edit {
         remove("device_id"); remove("poll_secret"); remove("device_token"); remove("last_sync")
         remove("apps_hash"); remove("apps_pushed_at"); remove("apps_on_server"); remove("share_apps")
-        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server"); remove("seen_requests"); remove("token_at")
+        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server"); remove("seen_requests"); remove("token_at"); remove("activity")
     }
 }

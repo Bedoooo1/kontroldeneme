@@ -33,6 +33,7 @@ object AppState {
     var lastSync by mutableLongStateOf(0L)
     var syncError by mutableStateOf<String?>(null)
     var requests by mutableStateOf<List<ReqItem>>(emptyList())
+    var activity by mutableStateOf<List<Pair<Long, String>>>(emptyList())
 }
 
 object ReportBuilder {
@@ -129,6 +130,7 @@ object Syncer {
         if (now - store.tokenAt < TOKEN_MAX_AGE_MS) return
         store.deviceToken = api.rotateToken(token)
         store.tokenAt = now
+        store.addLog("Cihaz anahtarı yenilendi")
     }
 
     private const val LOC_INTERVAL_MS = 5 * 60 * 1000L
@@ -142,11 +144,13 @@ object Syncer {
             if (!store.locOnServer || now - store.locPushedAt >= LOC_INTERVAL_MS) {
                 val loc = LocationReader.read(ctx) ?: return
                 api.putLocation(token, loc.latitude, loc.longitude, if (loc.hasAccuracy()) loc.accuracy else null, loc.time)
+                if (!store.locOnServer) store.addLog("Konum paylaşılmaya başladı (yaklaşık 5 dakikada bir, yalnızca son konum)")
                 store.locPushedAt = now; store.locOnServer = true
             }
         } else if (store.locOnServer) {
             api.deleteLocation(token)
             store.locOnServer = false
+            store.addLog("Konum sunucudan silindi")
         }
     }
 
@@ -158,11 +162,14 @@ object Syncer {
             val now = System.currentTimeMillis()
             if (!store.appsOnServer || h != store.appsHash || now - store.appsPushedAt > APPS_REFRESH_MS) {
                 api.putApps(token, apps)
+                if (!store.appsOnServer) store.addLog("Uygulama listesi paylaşılmaya başladı (${apps.length()} uygulama)")
+                else if (h != store.appsHash) store.addLog("Uygulama listesi güncellendi (${apps.length()} uygulama)")
                 store.appsHash = h; store.appsPushedAt = now; store.appsOnServer = true
             }
         } else if (store.appsOnServer) {
             api.deleteApps(token)
             store.appsOnServer = false
+            store.addLog("Uygulama listesi sunucudan silindi")
         }
     }
 

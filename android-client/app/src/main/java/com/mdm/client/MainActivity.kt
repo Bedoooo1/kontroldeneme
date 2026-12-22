@@ -12,6 +12,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.core.content.ContextCompat
 
 class MainActivity : ComponentActivity() {
@@ -19,6 +20,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         val store = Store(applicationContext)
         AppState.lastSync = store.lastSync
+        AppState.activity = store.recentLog()
         AppState.screen = when {
             store.deviceToken != null -> Screen.STATUS
             store.deviceId != null && store.pollSecret != null -> Screen.WAITING
@@ -27,7 +29,9 @@ class MainActivity : ComponentActivity() {
         Cleanup.purgeStale(this)
 
         setContent {
-            MaterialTheme(colorScheme = darkColorScheme()) {
+            MaterialTheme(colorScheme = darkColorScheme(
+                primary = Color(0xFF8B93FF), onPrimary = Color(0xFF14163A), primaryContainer = Color(0xFF2A2F6B),
+                background = Color(0xFF0B1020), surface = Color(0xFF0B1020), surfaceVariant = Color(0xFF151B33))) {
                 Surface(Modifier.safeDrawingPadding(), color = MaterialTheme.colorScheme.background) {
                     MdmApp(store, onPaired = { startSync(this) }, onStop = { stopService(Intent(this, SyncService::class.java)) })
                 }

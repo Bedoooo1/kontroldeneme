@@ -70,6 +70,7 @@ object FileSender {
                 val file = tmp
                 api.uploadFile(token, p.name, mime, file.length(), requestId) { file.inputStream() }
                 ok++
+                store.addLog("Dosya gönderildi: ${p.name}")
             } catch (e: Exception) { problems += "${p.name}: ${e.friendly("D")}" }
             finally { tmp?.delete() }
         }
