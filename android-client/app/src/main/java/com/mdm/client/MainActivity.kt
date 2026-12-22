@@ -24,7 +24,7 @@ class MainActivity : ComponentActivity() {
             store.deviceId != null && store.pollSecret != null -> Screen.WAITING
             else -> Screen.PAIR
         }
-        if (store.deviceToken != null) startSync(this)
+        Cleanup.purgeStale(this)
 
         setContent {
             MaterialTheme(colorScheme = darkColorScheme()) {
@@ -35,9 +35,17 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Uygulama öne gelince servis çalışıyor olmalı: Android'in arka plan başlatma kısıtları bu noktada geçerli değildir. */
+    override fun onStart() {
+        super.onStart()
+        if (Store(applicationContext).deviceToken != null) startSync(this)
+    }
+
     companion object {
-        fun startSync(ctx: Context) =
-            ContextCompat.startForegroundService(ctx, Intent(ctx, SyncService::class.java))
+        fun startSync(ctx: Context) {
+            try { ContextCompat.startForegroundService(ctx, Intent(ctx, SyncService::class.java)) }
+            catch (e: Exception) { AppState.syncError = "Servis başlatılamadı; uygulamayı açın (Kod: S-FGS)" }
+        }
 
         val notificationPermission: String? =
             if (Build.VERSION.SDK_INT >= 33) Manifest.permission.POST_NOTIFICATIONS else null

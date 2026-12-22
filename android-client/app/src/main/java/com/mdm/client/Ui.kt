@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -65,9 +66,9 @@ private fun Page(content: @Composable () -> Unit) {
 
 @Composable
 private fun PairScreen(store: Store) {
-    var url by remember { mutableStateOf(store.serverUrl ?: "") }
-    var name by remember { mutableStateOf(android.os.Build.MODEL ?: "") }
-    var code by remember { mutableStateOf("") }
+    var url by rememberSaveable { mutableStateOf(store.serverUrl ?: "") }
+    var name by rememberSaveable { mutableStateOf(android.os.Build.MODEL ?: "") }
+    var code by rememberSaveable { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf(AppState.message) }
     val scope = rememberCoroutineScope()
@@ -80,9 +81,9 @@ private fun PairScreen(store: Store) {
             modifier = Modifier.fillMaxWidth(), keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri))
         OutlinedTextField(name, { name = it }, label = { Text("Cihaz adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         OutlinedTextField(code, { code = it.uppercase() }, label = { Text("Eşleştirme kodu (panelden)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        error?.let { Text(it, color = if (it.startsWith("Bağlantı kaldırıldı")) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error) }
         Button(
-            enabled = !busy && code.isNotBlank() && url.isNotBlank(), modifier = Modifier.fillMaxWidth(),
+            enabled = !busy && code.isNotBlank() && url.isNotBlank() && name.isNotBlank(), modifier = Modifier.fillMaxWidth(),
             onClick = {
                 scope.launch {
                     busy = true; error = null; AppState.message = null
@@ -97,7 +98,7 @@ private fun PairScreen(store: Store) {
                 }
             },
         ) { Text(if (busy) "Bağlanılıyor…" else "Eşleştir") }
-        Text("Eşleştirmeden sonra paneldeki hesap sahibinin onayı gerekir; onay gelmeden hiçbir veri gönderilmez.",
+        Text("Eşleştirmeden sonra paneldeki hesap sahibinin onayı gerekir; onay gelmeden hiçbir veri gönderilmez. Onaydan sonra varsayılan olarak yalnızca pil, depolama ve ağ türü paylaşılır; bunları ve diğer tüm paylaşımları uygulamadan istediğiniz an kapatabilirsiniz. Uygulama listesi, konum ve dosyalar kapalı gelir.",
             style = MaterialTheme.typography.bodySmall)
     }
 }
@@ -124,7 +125,9 @@ private fun WaitingScreen(store: Store, onPaired: () -> Unit) {
             } catch (e: ApiException) {
                 if (e.code == 404) return@LaunchedEffect back("Eşleştirme bulunamadı. Yeniden deneyin.")
                 info = e.friendly("E")
-            } catch (e: IOException) { info = "Sunucuya ulaşılamıyor, tekrar denenecek…" }
+            } catch (e: IOException) { info = "Sunucuya ulaşılamıyor, tekrar denenecek…"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e
+            } catch (e: Exception) { info = e.friendly("E") }
             delay(3000)
         }
     }
@@ -151,22 +154,28 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
     var loc by remember { mutableStateOf(store.shareLocation && LocationReader.granted(ctx)) }
     var locConfirm by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<List<Picked>>(emptyList()) }
-    var pickedReq by remember { mutableStateOf<String?>(null) }
-    var shotUri by remember { mutableStateOf<Uri?>(null) }
-    var shotReq by remember { mutableStateOf<String?>(null) }
-    var reqFileFor by remember { mutableStateOf<String?>(null) }
+    var pickedReq by rememberSaveable { mutableStateOf<String?>(null) }
+    var shotUri by rememberSaveable { mutableStateOf<String?>(null) }   // ekran dönse/süreç ölse de fotoğraf akışı kaybolmaz
+    var shotReq by rememberSaveable { mutableStateOf<String?>(null) }
+    var reqFileFor by rememberSaveable { mutableStateOf<String?>(null) }
     val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
-        val uri = shotUri
-        if (ok && uri != null) { picked = listOf(FileSender.describe(ctx, uri)); pickedReq = shotReq }
+        val uri = shotUri?.let { Uri.parse(it) }
+        val req = shotReq
         shotUri = null
+        if (ok && uri != null) scope.launch { picked = listOf(withContext(Dispatchers.IO) { FileSender.describe(ctx, uri) }); pickedReq = req }
     }
     val reqPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-        if (uri != null) { picked = listOf(FileSender.describe(ctx, uri)); pickedReq = reqFileFor }
+        val req = reqFileFor
+        if (uri != null) scope.launch { picked = listOf(withContext(Dispatchers.IO) { FileSender.describe(ctx, uri) }); pickedReq = req }
     }
     var sending by remember { mutableStateOf(false) }
-    var sendMsg by remember { mutableStateOf<String?>(null) }
+    var sendMsg by rememberSaveable { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) { pickedReq = null; picked = uris.take(FileSender.MAX_FILES).map { FileSender.describe(ctx, it) } }
+        if (uris.isNotEmpty()) scope.launch {
+            pickedReq = null
+            if (uris.size > FileSender.MAX_FILES) sendMsg = "En fazla ${FileSender.MAX_FILES} dosya seçilebilir; ilk ${FileSender.MAX_FILES} tanesi alındı."
+            picked = withContext(Dispatchers.IO) { uris.take(FileSender.MAX_FILES).map { FileSender.describe(ctx, it) } }
+        }
     }
     val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.any { it }) {
@@ -178,7 +187,8 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
     var confirm by remember { mutableStateOf(false) }
     var syncing by remember { mutableStateOf(false) }
     var notifOk by remember { mutableStateOf(ReportBuilder.notificationsGranted(ctx)) }
-    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifOk = it }
+    val notifLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { notifOk = ReportBuilder.notificationsGranted(ctx) }
+    LaunchedEffect(Unit) { if (!notifOk) MainActivity.notificationPermission?.let { notifLauncher.launch(it) } }
     val fmt = remember { SimpleDateFormat("dd.MM.yyyy HH:mm:ss", Locale("tr", "TR")) }
 
     Page {
@@ -217,7 +227,7 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
                                     val dir = File(ctx.cacheDir, "shots").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
                                     val f = File(dir, "foto_${System.currentTimeMillis()}.jpg")
                                     val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
-                                    shotUri = uri; shotReq = req.id; camera.launch(uri)
+                                    shotUri = uri.toString(); shotReq = req.id; camera.launch(uri)
                                 } catch (e: Exception) { sendMsg = "Kamera açılamadı (Kod: I-KAMERA:${e.javaClass.simpleName})" }
                             } else { reqFileFor = req.id; reqPicker.launch(arrayOf("*/*")) }
                         }) { Text(if (req.kind == "photo") "Fotoğraf çek" else "Dosya seç") }
@@ -264,7 +274,7 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
     }
 
     if (picked.isNotEmpty()) AlertDialog(
-        onDismissRequest = { picked = emptyList(); pickedReq = null },
+        onDismissRequest = { picked = emptyList(); pickedReq = null; Cleanup.purgeShots(ctx) },
         title = { Text("${picked.size} dosya gönderilsin mi?") },
         text = {
             Text(picked.take(8).joinToString("\n") { "• ${it.name} (${FileSender.readable(it.size)})" } +
@@ -277,11 +287,12 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
                 scope.launch {
                     sending = true; sendMsg = null
                     sendMsg = FileSender.send(ctx, store, items, rid); sending = false
+                    Cleanup.purgeShots(ctx)
                     if (rid != null) Syncer.run(ctx, store)
                 }
             }) { Text("Gönder") }
         },
-        dismissButton = { TextButton(onClick = { picked = emptyList(); pickedReq = null }) { Text("Vazgeç") } },
+        dismissButton = { TextButton(onClick = { picked = emptyList(); pickedReq = null; Cleanup.purgeShots(ctx) }) { Text("Vazgeç") } },
     )
 
     if (locConfirm) AlertDialog(
@@ -319,12 +330,15 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
                 confirm = false
                 scope.launch {
                     val token = store.deviceToken; val server = store.serverUrl
+                    var unpaired = false
                     if (token != null && server != null) {
                         // Sunucuya ulaşılamasa bile yerel bağlantı her koşulda silinir.
-                        try { withContext(Dispatchers.IO) { Api(server).unpair(token) } } catch (_: Exception) {}
+                        try { withContext(Dispatchers.IO) { Api(server).unpair(token) }; unpaired = true } catch (_: Exception) {}
                     }
-                    onStop(); store.clearAll(); AppState.lastSync = 0
-                    AppState.message = "Bağlantı kaldırıldı."; AppState.screen = Screen.PAIR
+                    onStop(); store.clearAll(); Cleanup.purge(ctx); AppState.lastSync = 0
+                    AppState.message = if (unpaired) "Bağlantı kaldırıldı."
+                        else "Bağlantı bu telefondan kaldırıldı ancak sunucuya ulaşılamadı. Panelden de cihazı kaldırın (Kod: E-UNPAIR-AG)."
+                    AppState.screen = Screen.PAIR
                 }
             }) { Text("Kaldır") }
         },

@@ -35,18 +35,21 @@ class SyncService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val store = Store(applicationContext)
-        if (store.deviceToken == null) { stopSelf(); return START_NOT_STICKY }
         createChannel()
+        getSystemService(NotificationManager::class.java).cancel(STOPPED_ID)
         var type = ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
         // Konum türü yalnızca paylaşım açık ve sistem izni verilmişken eklenir (aksi halde Android 14 hata verir).
         if (Build.VERSION.SDK_INT >= 29 && store.shareLocation && LocationReader.granted(this))
             type = type or ServiceInfo.FOREGROUND_SERVICE_TYPE_LOCATION
-        ServiceCompat.startForeground(this, NOTIF_ID, notification(store), type)
+        // startForeground, startForegroundService'ten sonra her koşulda ve ilk iş çağrılır (aksi halde 5 sn sonra çöker).
+        if (!enterForeground(store, type)) { stopSelf(); return START_NOT_STICKY }
+        if (store.deviceToken == null) { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return START_NOT_STICKY }
         if (job?.isActive != true) {
             job = scope.launch {
                 while (isActive && store.deviceToken != null) {
                     Syncer.run(applicationContext, store)
-                    getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(store))
+                    if (isActive && store.deviceToken != null)
+                        getSystemService(NotificationManager::class.java).notify(NOTIF_ID, notification(store))
                     delay(INTERVAL_MS)
                 }
                 stopSelf()
@@ -55,7 +58,36 @@ class SyncService : Service() {
         return START_STICKY
     }
 
-    override fun onDestroy() { scope.cancel(); super.onDestroy() }
+    private fun enterForeground(store: Store, type: Int): Boolean {
+        fun start(t: Int) = ServiceCompat.startForeground(this, NOTIF_ID, notification(store), t)
+        return try { start(type); true } catch (e: Exception) {
+            // Konum türü reddedildiyse yalnız veri eşitleme türüyle yeniden dene; arka plandan başlatma yasaksa vazgeç.
+            if (type != ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) {
+                try { start(ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC); return true } catch (_: Exception) {}
+            }
+            AppState.syncError = "Servis arka planda başlatılamadı; uygulamayı açın (Kod: S-FGS)"
+            false
+        }
+    }
+
+    /** Android 15+: veri eşitleme ön plan servisi günde yaklaşık 6 saatle sınırlıdır; süre dolunca durup kullanıcıyı bilgilendirir. */
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        getSystemService(NotificationManager::class.java).notify(STOPPED_ID, NotificationCompat.Builder(this, CHANNEL)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle("Eşitleme durdu")
+            .setContentText("Android'in arka plan süre sınırı doldu. Yeniden başlatmak için dokunun.")
+            .setAutoCancel(true).setContentIntent(open).build())
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        scope.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        getSystemService(NotificationManager::class.java).cancel(NOTIF_ID)
+        super.onDestroy()
+    }
 
     private fun createChannel() {
         val ch = NotificationChannel(CHANNEL, "Yönetim durumu", NotificationManager.IMPORTANCE_LOW)
@@ -80,6 +112,7 @@ class SyncService : Service() {
     companion object {
         private const val CHANNEL = "mdm_status"
         private const val NOTIF_ID = 1
+        private const val STOPPED_ID = 2
         private const val INTERVAL_MS = 60_000L
     }
 }

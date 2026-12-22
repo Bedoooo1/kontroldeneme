@@ -1,18 +1,29 @@
 package com.mdm.client
 
 import android.content.Context
+import android.content.SharedPreferences
 import androidx.core.content.edit
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
 
 /** Token ve eşleştirme bilgileri Android Keystore destekli şifreli depoda tutulur. */
 class Store(context: Context) {
-    private val prefs = EncryptedSharedPreferences.create(
-        context, "mdm_secure",
-        MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
-        EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
-        EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
-    )
+    private val prefs: SharedPreferences = create(context)
+
+    private companion object {
+        fun build(context: Context): SharedPreferences = EncryptedSharedPreferences.create(
+            context, "mdm_secure",
+            MasterKey.Builder(context).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build(),
+            EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
+            EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM,
+        )
+
+        /** Keystore anahtarı bozulduysa (yedekten dönüş, kilit değişimi) çökmek yerine depoyu sıfırlar; yeniden eşleştirme gerekir. */
+        fun create(context: Context): SharedPreferences = try { build(context) } catch (e: Exception) {
+            context.deleteSharedPreferences("mdm_secure")
+            build(context)
+        }
+    }
 
     var serverUrl: String?
         get() = prefs.getString("server_url", null)
@@ -66,12 +77,17 @@ class Store(context: Context) {
         get() = prefs.getBoolean("loc_on_server", false)
         set(v) = prefs.edit { putBoolean("loc_on_server", v) }
 
+    /** Bildirimi gösterilmiş bekleyen istek kimlikleri (süreç yeniden başlasa da tekrar bildirilmez). */
+    var seenRequests: Set<String>
+        get() = prefs.getStringSet("seen_requests", emptySet()) ?: emptySet()
+        set(v) = prefs.edit { putStringSet("seen_requests", v) }
+
     fun clearPairing() = prefs.edit { remove("device_id"); remove("poll_secret") }
 
     /** Bağlantıyı tamamen unutur (sunucu adresi kolaylık için kalır). */
     fun clearAll() = prefs.edit {
         remove("device_id"); remove("poll_secret"); remove("device_token"); remove("last_sync")
         remove("apps_hash"); remove("apps_pushed_at"); remove("apps_on_server"); remove("share_apps")
-        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server")
+        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server"); remove("seen_requests")
     }
 }

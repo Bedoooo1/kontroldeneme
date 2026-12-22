@@ -18,6 +18,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -31,7 +33,6 @@ object AppState {
     var lastSync by mutableLongStateOf(0L)
     var syncError by mutableStateOf<String?>(null)
     var requests by mutableStateOf<List<ReqItem>>(emptyList())
-    val notified = HashSet<String>()
 }
 
 object ReportBuilder {
@@ -75,7 +76,11 @@ object ReportBuilder {
         return arr
     }
 
+    /** Bildirim izni ve uygulama bildirimleri açık mı (Android 13 öncesinde yalnızca ayar). */
     fun notificationsGranted(ctx: Context): Boolean =
+        androidx.core.app.NotificationManagerCompat.from(ctx).areNotificationsEnabled() && permissionGranted(ctx)
+
+    private fun permissionGranted(ctx: Context): Boolean =
         Build.VERSION.SDK_INT < 33 ||
             ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
 
@@ -105,17 +110,23 @@ object Syncer {
     }
 
     /** Panelden gelen istekleri çeker ve her yeni istek için bildirim gösterir. Hiçbir veri kendiliğinden gönderilmez. */
-    private fun syncRequests(ctx: Context, api: Api, token: String) {
+    private fun syncRequests(ctx: Context, store: Store, api: Api, token: String) {
         val list = api.requests(token)
         AppState.requests = list
-        list.filter { AppState.notified.add(it.id) }.forEach { RequestNotifier.show(ctx, it) }
+        val seen = store.seenRequests
+        val ids = list.map { it.id }.toSet()
+        list.filter { it.id !in seen }.forEach { RequestNotifier.show(ctx, it) }
+        (seen - ids).forEach { RequestNotifier.cancel(ctx, it) }   // panelden iptal edilen/kapanan isteklerin bildirimi kalkar
+        store.seenRequests = ids
     }
 
     private const val LOC_INTERVAL_MS = 5 * 60 * 1000L
 
     /** Açıksa son konum ~5 dakikada bir gönderilir; kapalıysa ya da sistem izni geri alındıysa sunucudaki kopya silinir. */
     private suspend fun syncLocation(ctx: Context, store: Store, api: Api, token: String) {
-        if (store.shareLocation && LocationReader.granted(ctx)) {
+        // Sistem izni geri alındıysa tercih de kapanır: izin tekrar verilince onaysız yeniden başlamaz.
+        if (store.shareLocation && !LocationReader.granted(ctx)) store.shareLocation = false
+        if (store.shareLocation) {
             val now = System.currentTimeMillis()
             if (!store.locOnServer || now - store.locPushedAt >= LOC_INTERVAL_MS) {
                 val loc = LocationReader.read(ctx) ?: return
@@ -145,9 +156,14 @@ object Syncer {
     }
 
     /** Bir rapor gönderir. 401 gelirse bağlantı panelden kaldırılmış demektir: yerel veriyi siler. */
-    suspend fun run(ctx: Context, store: Store) = withContext(Dispatchers.IO) {
-        val token = store.deviceToken ?: return@withContext
-        val server = store.serverUrl ?: return@withContext
+    private val lock = Mutex()
+
+    /** Aynı anda tek eşitleme çalışır (servis döngüsü, düğme ve izin geri çağrıları çakışmasın). */
+    suspend fun run(ctx: Context, store: Store) = lock.withLock { withContext(Dispatchers.IO) { runOnce(ctx, store) } }
+
+    private suspend fun runOnce(ctx: Context, store: Store) {
+        val token = store.deviceToken ?: return
+        val server = store.serverUrl ?: return
         try {
             val api = Api(server)
             api.report(token, ReportBuilder.build(ctx, store))
@@ -155,17 +171,44 @@ object Syncer {
             AppState.lastSync = store.lastSync
             AppState.syncError = null
             extra("U", "Uygulama listesi") { syncApps(ctx, store, api, token) }
-            extra("I", "İstekler") { syncRequests(ctx, api, token) }
+            extra("I", "İstekler") { syncRequests(ctx, store, api, token) }
             extra("L", "Konum") { syncLocation(ctx, store, api, token) }
         } catch (e: ApiException) {
             if (e.code == 401) {
                 store.clearAll()
+                Cleanup.purge(ctx)
                 ctx.stopService(Intent(ctx, SyncService::class.java))
                 AppState.message = "Bağlantı panelden kaldırıldı. Yeniden eşleştirmeniz gerekir."
                 AppState.screen = Screen.PAIR
             } else AppState.syncError = e.friendly("S")
         } catch (e: IOException) {
             AppState.syncError = e.friendly("S")
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {   // ör. sunucu yerine captive portal HTML'i dönerse JSON hatası: çökme yerine kodlu mesaj
+            AppState.syncError = e.friendly("S")
         }
+    }
+}
+
+/** Gizli/geçici verileri (çekilen fotoğraflar, yarım kalan yüklemeler, istek bildirimleri) temizler. */
+object Cleanup {
+    /** Açılışta yarım kalmış yükleme kopyalarını (upload*.tmp) siler. Çekilen fotoğraflar kamera dönüşü için korunur. */
+    fun purgeStale(ctx: Context) {
+        try {
+            ctx.cacheDir.listFiles { f -> f.name.startsWith("upload") }?.forEach { it.delete() }
+        } catch (_: Exception) {}
+    }
+
+    /** Çekilen fotoğrafı gönderim/vazgeçme sonrası siler. */
+    fun purgeShots(ctx: Context) { try { java.io.File(ctx.cacheDir, "shots").deleteRecursively() } catch (_: Exception) {} }
+
+    fun purge(ctx: Context) {
+        try {
+            java.io.File(ctx.cacheDir, "shots").deleteRecursively()
+            ctx.cacheDir.listFiles { f -> f.name.startsWith("upload") }?.forEach { it.delete() }
+            AppState.requests = emptyList()
+            ctx.getSystemService(android.app.NotificationManager::class.java).cancelAll()
+        } catch (_: Exception) {}
     }
 }

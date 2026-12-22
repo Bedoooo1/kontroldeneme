@@ -11,6 +11,10 @@ import androidx.core.app.NotificationCompat
 object RequestNotifier {
     private const val CHANNEL = "mdm_requests"
 
+    fun cancel(ctx: Context, id: String) {
+        ctx.getSystemService(NotificationManager::class.java).cancel(id.hashCode())
+    }
+
     fun show(ctx: Context, r: ReqItem) {
         val nm = ctx.getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CHANNEL, "Panel istekleri", NotificationManager.IMPORTANCE_HIGH))
