@@ -13,8 +13,8 @@ from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db import get_db
 from app.deps import current_user, owned_device
-from app.models import AuditLog, Device, DeviceApps, DeviceEvent, DeviceFile, DeviceLocation, DeviceMetric, PairingCode, User, utcnow
-from app.schemas import (AppsOut, FileOut, LocationOut, AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
+from app.models import AuditLog, Device, DeviceApps, DeviceEvent, DeviceFile, DeviceLocation, DeviceMetric, DeviceRequest, PairingCode, User, utcnow
+from app.schemas import (AppsOut, RequestCreate, RequestOut, FileOut, LocationOut, AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
                          PairingCodeOut)
 from app.services.common import add_event, audit, device_out, is_online, push_device
 
@@ -210,6 +210,48 @@ async def delete_file(file_id: _uuid.UUID, request: Request, device: Device = De
     await db.delete(row)
     audit(db, request, device.user_id, "file_deleted", str(file_id))
     await db.commit()
+
+
+REQUEST_TTL = timedelta(hours=24)
+
+
+@router.post("/devices/{device_id}/requests", response_model=RequestOut, status_code=201)
+async def create_request(body: RequestCreate, request: Request, device: Device = Depends(owned_device),
+                         db: AsyncSession = Depends(get_db)):
+    """Cihaz sahibinden fotoğraf/dosya ister. İstek yalnızca cihazda bildirim olarak çıkar; sahibi onaylamadıkça veri gelmez."""
+    if device.status != "active":
+        raise HTTPException(409, "Cihaz etkin değil.")
+    pending = await db.scalar(select(func.count(DeviceRequest.id)).where(
+        DeviceRequest.device_id == device.id, DeviceRequest.status == "pending",
+        DeviceRequest.created_at > utcnow() - REQUEST_TTL))
+    if pending >= 3:
+        raise HTTPException(409, "Bekleyen en fazla 3 istek olabilir. Birini iptal edin ya da yanıtlanmasını bekleyin.")
+    row = DeviceRequest(device_id=device.id, user_id=device.user_id, kind=body.kind, note=body.note.strip())
+    db.add(row)
+    add_event(db, device, "request_created", body.kind)
+    audit(db, request, device.user_id, "request_created", f"{device.id}:{body.kind}")
+    await db.commit()
+    return row
+
+
+@router.get("/devices/{device_id}/requests", response_model=list[RequestOut])
+async def list_requests(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    rows = (await db.scalars(select(DeviceRequest).where(DeviceRequest.device_id == device.id)
+                             .order_by(DeviceRequest.created_at.desc()).limit(20))).all()
+    for r in rows:  # süresi dolanları göster (kayıt agent tarafında da güncellenir)
+        if r.status == "pending" and r.created_at <= utcnow() - REQUEST_TTL:
+            r.status = "expired"
+    return rows
+
+
+@router.delete("/devices/{device_id}/requests/{request_id}", status_code=204)
+async def cancel_request(request_id: _uuid.UUID, device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    row = await db.scalar(select(DeviceRequest).where(DeviceRequest.id == request_id, DeviceRequest.device_id == device.id))
+    if row is None:
+        raise HTTPException(404, "İstek bulunamadı.")
+    if row.status == "pending":
+        row.status, row.resolved_at = "cancelled", utcnow()
+        await db.commit()
 
 
 @router.get("/audit", response_model=list[AuditOut])

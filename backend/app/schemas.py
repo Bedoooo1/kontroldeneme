@@ -248,3 +248,23 @@ class FileOut(BaseModel):
     mime: str
     size: int
     created_at: datetime
+
+
+class RequestCreate(BaseModel):
+    kind: Literal["photo", "file"]
+    note: str = Field(default="", max_length=200)
+
+
+class RequestOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    kind: str
+    note: str
+    status: str
+    created_at: datetime
+    resolved_at: datetime | None = None
+    file_id: uuid.UUID | None = None
+
+
+class RequestItems(BaseModel):
+    items: list[RequestOut]

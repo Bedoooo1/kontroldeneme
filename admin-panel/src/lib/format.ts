@@ -20,7 +20,7 @@ export const PERMISSION_LABELS: Record<string, string> = {
 export const EVENT_LABELS: Record<string, string> = {
   pair_requested: "Eşleştirme istendi", approved: "Eşleştirme onaylandı", rejected: "Eşleştirme reddedildi",
   revoked: "Bağlantı iptal edildi", renamed: "Yeniden adlandırıldı", permission_changed: "İzin değişti",
-  unpaired_by_device: "Cihazdan bağlantı kaldırıldı", file_received: "Cihazdan dosya alındı",
+  unpaired_by_device: "Cihazdan bağlantı kaldırıldı", file_received: "Cihazdan dosya alındı", request_created: "Panelden istek gönderildi", request_declined: "Cihaz sahibi isteği reddetti",
 };
 export const AUDIT_LABELS: Record<string, string> = {
   login: "Giriş yapıldı", login_failed: "Başarısız giriş", logout: "Çıkış yapıldı", logout_all: "Tüm oturumlar kapatıldı",
@@ -30,5 +30,5 @@ export const AUDIT_LABELS: Record<string, string> = {
   pairing_code_created: "Eşleştirme kodu üretildi", pairing_key_rotated: "Eşleştirme anahtarı yenilendi",
   device_pair_requested: "Cihaz eşleştirme istedi", device_approved: "Cihaz onaylandı", device_rejected: "Cihaz reddedildi",
   device_revoked: "Cihaz bağlantısı iptal edildi", device_deleted: "Cihaz silindi", device_renamed: "Cihaz yeniden adlandırıldı",
-  device_unpaired_by_device: "Cihaz bağlantıyı kaldırdı", file_downloaded: "Dosya indirildi", file_deleted: "Dosya silindi",
+  device_unpaired_by_device: "Cihaz bağlantıyı kaldırdı", file_downloaded: "Dosya indirildi", request_created: "İstek gönderildi", file_deleted: "Dosya silindi",
 };

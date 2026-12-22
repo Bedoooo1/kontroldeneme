@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { api, ApiError, downloadFile, type FileItem, type AppsList, type DeviceEvent, type LocationInfo, type Metric } from "../lib/api";
+import { api, ApiError, downloadFile, type FileItem, type RequestItem, type AppsList, type DeviceEvent, type LocationInfo, type Metric } from "../lib/api";
 import { BatteryBar, ErrorText, Modal, StatusBadge, StorageBar } from "../components/ui";
 import { useDevices } from "../lib/devices";
 import { ago, bytes, dateTime, EVENT_LABELS, PERMISSION_LABELS } from "../lib/format";
@@ -13,7 +13,7 @@ export default function DeviceDetail() {
   const { devices, loaded, reload } = useDevices();
   const d = devices.find((x) => x.id === id);
   const [events, setEvents] = useState<DeviceEvent[]>([]); const [metrics, setMetrics] = useState<Metric[]>([]);
-  const [files, setFiles] = useState<FileItem[]>([]); const [loc, setLoc] = useState<LocationInfo | null>(null); const [apps, setApps] = useState<AppsList | null>(null); const [q, setQ] = useState("");
+  const [reqs, setReqs] = useState<RequestItem[]>([]); const [reqNote, setReqNote] = useState(""); const [files, setFiles] = useState<FileItem[]>([]); const [loc, setLoc] = useState<LocationInfo | null>(null); const [apps, setApps] = useState<AppsList | null>(null); const [q, setQ] = useState("");
   const [name, setName] = useState(""); const [editing, setEditing] = useState(false);
   const [confirm, setConfirm] = useState<"revoke" | "delete" | null>(null); const [error, setError] = useState("");
 
@@ -25,6 +25,7 @@ export default function DeviceDetail() {
     api<AppsList>(`/devices/${id}/apps`).then(setApps).catch(() => {});
     api<LocationInfo>(`/devices/${id}/location`).then(setLoc).catch(() => {});
     api<FileItem[]>(`/devices/${id}/files`).then(setFiles).catch(() => {});
+    api<RequestItem[]>(`/devices/${id}/requests`).then(setReqs).catch(() => {});
   }, [id, lastSync, d?.status, d?.name]);
 
   if (!loaded) return <p className="text-muted">Yükleniyor…</p>;
@@ -78,6 +79,24 @@ export default function DeviceDetail() {
             <CartesianGrid stroke="#232d44" vertical={false} /><XAxis dataKey="t" stroke="#8a96b2" fontSize={12} /><YAxis yAxisId="l" domain={[0, 100]} stroke="#8a96b2" fontSize={12} /><YAxis yAxisId="r" orientation="right" stroke="#8a96b2" fontSize={12} />
             <Tooltip {...tip} /><Area yAxisId="l" type="monotone" dataKey="pil" name="Pil %" stroke="#818cf8" fill="url(#g)" /><Area yAxisId="r" type="monotone" dataKey="used" name="Kullanılan GB" stroke="#34d399" fill="none" />
           </AreaChart></ResponsiveContainer></div>)}
+      </div>
+
+      <div className="card p-5">
+        <h2 className="mb-1 text-sm font-medium text-muted">Cihaz sahibinden iste</h2>
+        <p className="mb-3 text-xs text-muted">İstek telefonda bildirim olarak görünür. Cihaz sahibi kabul edip kendisi çeker/seçer, göndermeden önce bir kez daha onaylar; reddedebilir. Kamera arka planda açılmaz.</p>
+        <div className="flex flex-wrap gap-2">
+          <input className="input max-w-xs" maxLength={200} placeholder="Not (isteğe bağlı)" value={reqNote} onChange={(e) => setReqNote(e.target.value)} />
+          {(["photo", "file"] as const).map((k) => (
+            <button key={k} className="btn-primary" disabled={d.status !== "active"} onClick={() => run(async () => {
+              const r = await api<RequestItem>(`/devices/${d.id}/requests`, { method: "POST", json: { kind: k, note: reqNote } });
+              setReqs((x) => [r, ...x]); setReqNote("");
+            })}>{k === "photo" ? "Fotoğraf iste" : "Dosya iste"}</button>))}
+        </div>
+        {reqs.length > 0 && <div className="mt-3">{reqs.map((r) => (
+          <div key={r.id} className="flex items-center justify-between gap-3 border-t border-line py-2 text-sm">
+            <div className="min-w-0"><span>{r.kind === "photo" ? "Fotoğraf" : "Dosya"}</span>{r.note && <span className="text-muted"> · {r.note}</span>}<div className="text-xs text-muted">{dateTime(r.created_at)} · {({ pending: "Cevap bekleniyor", done: "Gönderildi", declined: "Reddedildi", cancelled: "İptal edildi", expired: "Süresi doldu" } as Record<string, string>)[r.status] ?? r.status}</div></div>
+            {r.status === "pending" && <button className="btn-ghost" onClick={() => run(async () => { await api(`/devices/${d.id}/requests/${r.id}`, { method: "DELETE" }); setReqs((x) => x.map((y) => (y.id === r.id ? { ...y, status: "cancelled" } : y))); })}>İptal</button>}
+          </div>))}</div>}
       </div>
 
       <div className="card p-5">

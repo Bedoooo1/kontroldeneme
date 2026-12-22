@@ -12,6 +12,7 @@ Kod biçimi: `<ALAN>-<NEDEN>`
 | S | Eşitleme (pil/depolama/ağ raporu) |
 | U | Uygulama listesi gönderimi |
 | L | Konum gönderimi |
+| I | Panel istekleri (fotoğraf/dosya iste) |
 | D | Dosya gönderimi |
 
 | Neden | Anlamı | Ne yapmalı |
@@ -37,6 +38,7 @@ Yalnızca dosya gönderimine özel kodlar:
 | `D-BOYUT` | Dosya 25 MB sınırını aşıyor |
 | `D-BOS` | Dosya boş |
 | `D-ACMA` | Dosya açılamadı (seçici izni kaybolmuş olabilir; yeniden seç) |
+| `I-KAMERA:<Sınıf>` | Kamera uygulaması açılamadı (cihazda kamera uygulaması yok ya da FileProvider hatası) |
 | `D-BAGLANTI-YOK` | Cihaz sunucuya bağlı değil (eşleştirme yok) |
 
 ## Yönetim paneli

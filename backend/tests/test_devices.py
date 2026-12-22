@@ -245,3 +245,37 @@ async def test_file_upload_download_isolation_limits(client):
     # Silme
     assert (await client.delete(f"/api/devices/{did}/files/{f['id']}", headers=h)).status_code == 204
     assert (await client.get(f"/api/devices/{did}/files/{f['id']}", headers=h)).status_code == 404
+
+
+async def test_requests_flow_and_isolation(client):
+    h = await make_user(client)
+    claim, tok = await pair_device(client, h)
+    did, dh = claim["device_id"], {"Authorization": f"Bearer {tok}"}
+    r = await client.post(f"/api/devices/{did}/requests", json={"kind": "photo", "note": "Kapı önü"}, headers=h)
+    assert r.status_code == 201 and r.json()["status"] == "pending"
+    rid = r.json()["id"]
+    assert (await client.post(f"/api/devices/{did}/requests", json={"kind": "video"}, headers=h)).status_code == 422
+    # Cihaz bekleyen isteği görür; başka kullanıcı/panel tokenı göremez
+    items = (await client.get("/api/agent/requests", headers=dh)).json()["items"]
+    assert [i["id"] for i in items] == [rid]
+    assert (await client.get("/api/agent/requests", headers=h)).status_code == 401
+    h2 = await make_user(client, email="b@example.com")
+    assert (await client.get(f"/api/devices/{did}/requests", headers=h2)).status_code == 404
+    assert (await client.post(f"/api/devices/{did}/requests", json={"kind": "file"}, headers=h2)).status_code == 404
+    assert (await client.delete(f"/api/devices/{did}/requests/{rid}", headers=h2)).status_code == 404
+    # En fazla 3 bekleyen
+    for _ in range(2):
+        assert (await client.post(f"/api/devices/{did}/requests", json={"kind": "file"}, headers=h)).status_code == 201
+    assert (await client.post(f"/api/devices/{did}/requests", json={"kind": "file"}, headers=h)).status_code == 409
+    # Dosya gönderimi isteği kapatır
+    up = await client.put("/api/agent/files", content=b"jpg", headers={**dh, "X-File-Name": "a.jpg", "X-Request-Id": rid})
+    assert up.status_code == 201
+    st = {i["id"]: i for i in (await client.get(f"/api/devices/{did}/requests", headers=h)).json()}
+    assert st[rid]["status"] == "done" and st[rid]["file_id"] == up.json()["id"]
+    # Reddetme ve iptal
+    others = [i["id"] for i in st.values() if i["status"] == "pending"]
+    assert (await client.post(f"/api/agent/requests/{others[0]}/decline", headers=dh)).status_code == 204
+    assert (await client.post(f"/api/agent/requests/{others[0]}/decline", headers=dh)).status_code == 404
+    assert (await client.delete(f"/api/devices/{did}/requests/{others[1]}", headers=h)).status_code == 204
+    left = (await client.get("/api/agent/requests", headers=dh)).json()["items"]
+    assert left == []

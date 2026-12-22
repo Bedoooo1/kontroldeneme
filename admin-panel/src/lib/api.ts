@@ -19,6 +19,7 @@ export interface AppItem { package: string; name: string; version: string }
 export interface AppsList { shared: boolean; updated_at: string | null; apps: AppItem[] }
 export interface LocationInfo { shared: boolean; lat: number | null; lon: number | null; accuracy: number | null; captured_at: string | null; updated_at: string | null }
 export interface FileItem { id: string; name: string; mime: string; size: number; created_at: string }
+export interface RequestItem { id: string; kind: "photo" | "file"; note: string; status: string; created_at: string; resolved_at: string | null; file_id: string | null }
 export interface AuditEntry { id: number; action: string; target: string; ip: string; created_at: string }
 export interface SessionInfo { id: string; user_agent: string; ip: string; created_at: string; last_used_at: string; current: boolean }
 export interface TokenResponse { access_token: string | null; expires_in: number | null; user: User | null; mfa_required: boolean; mfa_token: string | null }

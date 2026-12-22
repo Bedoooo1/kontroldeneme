@@ -147,6 +147,21 @@ class DeviceFile(Base):
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
+class DeviceRequest(Base):
+    """Panelin cihaz sahibinden istediği fotoğraf/dosya. Cihazda bildirim olarak görünür; sahibi kabul edip
+    kendisi çeker/seçer ya da reddeder. Cihaz kendiliğinden hiçbir şey göndermez."""
+    __tablename__ = "device_requests"
+    id: Mapped[uuid.UUID] = _id()
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    kind: Mapped[str] = mapped_column(String(10))          # photo | file
+    note: Mapped[str] = mapped_column(String(200), default="")
+    status: Mapped[str] = mapped_column(String(10), default="pending")  # pending|done|declined|cancelled|expired
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    resolved_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    file_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+
+
 class DeviceEvent(Base):
     __tablename__ = "device_events"
     id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)

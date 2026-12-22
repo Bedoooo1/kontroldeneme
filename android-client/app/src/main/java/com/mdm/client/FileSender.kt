@@ -56,7 +56,7 @@ object FileSender {
         } catch (e: Exception) { tmp.delete(); throw e }
     }
 
-    suspend fun send(ctx: Context, store: Store, items: List<Picked>): String = withContext(Dispatchers.IO) {
+    suspend fun send(ctx: Context, store: Store, items: List<Picked>, requestId: String? = null): String = withContext(Dispatchers.IO) {
         val token = store.deviceToken; val server = store.serverUrl
         if (token == null || server == null) return@withContext "Bağlantı yok (Kod: D-BAGLANTI-YOK)."
         val api = Api(server)
@@ -68,7 +68,7 @@ object FileSender {
                 tmp = stage(ctx, p)
                 val mime = ctx.contentResolver.getType(p.uri) ?: "application/octet-stream"
                 val file = tmp
-                api.uploadFile(token, p.name, mime, file.length()) { file.inputStream() }
+                api.uploadFile(token, p.name, mime, file.length(), requestId) { file.inputStream() }
                 ok++
             } catch (e: Exception) { problems += "${p.name}: ${e.friendly("D")}" }
             finally { tmp?.delete() }

@@ -30,6 +30,8 @@ object AppState {
     var message by mutableStateOf<String?>(null)
     var lastSync by mutableLongStateOf(0L)
     var syncError by mutableStateOf<String?>(null)
+    var requests by mutableStateOf<List<ReqItem>>(emptyList())
+    val notified = HashSet<String>()
 }
 
 object ReportBuilder {
@@ -102,6 +104,13 @@ object Syncer {
         } catch (e: Exception) { AppState.syncError = "$label gönderilemedi: ${e.friendly(area)}" }
     }
 
+    /** Panelden gelen istekleri çeker ve her yeni istek için bildirim gösterir. Hiçbir veri kendiliğinden gönderilmez. */
+    private fun syncRequests(ctx: Context, api: Api, token: String) {
+        val list = api.requests(token)
+        AppState.requests = list
+        list.filter { AppState.notified.add(it.id) }.forEach { RequestNotifier.show(ctx, it) }
+    }
+
     private const val LOC_INTERVAL_MS = 5 * 60 * 1000L
 
     /** Açıksa son konum ~5 dakikada bir gönderilir; kapalıysa ya da sistem izni geri alındıysa sunucudaki kopya silinir. */
@@ -146,6 +155,7 @@ object Syncer {
             AppState.lastSync = store.lastSync
             AppState.syncError = null
             extra("U", "Uygulama listesi") { syncApps(ctx, store, api, token) }
+            extra("I", "İstekler") { syncRequests(ctx, api, token) }
             extra("L", "Konum") { syncLocation(ctx, store, api, token) }
         } catch (e: ApiException) {
             if (e.code == 401) {

@@ -20,6 +20,7 @@ class ApiException(val code: Int, message: String) : Exception(message)
 /** Uygulamanın kendi ürettiği, kodu belli hatalar (bkz. HATA_KODLARI.md). */
 class AppError(val errCode: String, message: String) : Exception(message)
 
+data class ReqItem(val id: String, val kind: String, val note: String)
 data class PairClaim(val deviceId: String, val pollSecret: String)
 data class PairStatus(val status: String, val token: String?)
 
@@ -104,7 +105,7 @@ class Api(private val base: String) {
     }
 
     /** Kullanıcının seçtiği TEK dosyayı akış olarak gönderir (belleğe tamamen yüklenmez). */
-    fun uploadFile(token: String, name: String, mime: String, length: Long, open: () -> InputStream) {
+    fun uploadFile(token: String, name: String, mime: String, length: Long, requestId: String? = null, open: () -> InputStream) {
         val body = object : RequestBody() {
             override fun contentType() = mime.toMediaTypeOrNull() ?: "application/octet-stream".toMediaType()
             override fun contentLength() = length
@@ -112,11 +113,21 @@ class Api(private val base: String) {
         }
         val req = Request.Builder().url("$base/api/agent/files").put(body)
             .header("Authorization", "Bearer $token")
-            .header("X-File-Name", URLEncoder.encode(name, "UTF-8").replace("+", "%20")).build()
+            .header("X-File-Name", URLEncoder.encode(name, "UTF-8").replace("+", "%20"))
+            .apply { if (requestId != null) header("X-Request-Id", requestId) }.build()
         client.newBuilder().writeTimeout(120, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
             .newCall(req).execute().use { r ->
                 if (!r.isSuccessful) throw ApiException(r.code, detail(r.body?.string().orEmpty()) ?: "Sunucu hatası (${r.code})")
             }
+    }
+
+    fun requests(token: String): List<ReqItem> {
+        val arr = call("GET", "/agent/requests", headers = mapOf("Authorization" to "Bearer $token"))?.optJSONArray("items")
+        return (0 until (arr?.length() ?: 0)).map { val o = arr!!.getJSONObject(it); ReqItem(o.getString("id"), o.getString("kind"), o.optString("note")) }
+    }
+
+    fun declineRequest(token: String, id: String) {
+        call("POST", "/agent/requests/$id/decline", headers = mapOf("Authorization" to "Bearer $token"))
     }
 
     fun unpair(token: String) {

@@ -1,6 +1,9 @@
 package com.mdm.client
 
 import android.Manifest
+import android.net.Uri
+import androidx.core.content.FileProvider
+import java.io.File
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
@@ -148,10 +151,22 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
     var loc by remember { mutableStateOf(store.shareLocation && LocationReader.granted(ctx)) }
     var locConfirm by remember { mutableStateOf(false) }
     var picked by remember { mutableStateOf<List<Picked>>(emptyList()) }
+    var pickedReq by remember { mutableStateOf<String?>(null) }
+    var shotUri by remember { mutableStateOf<Uri?>(null) }
+    var shotReq by remember { mutableStateOf<String?>(null) }
+    var reqFileFor by remember { mutableStateOf<String?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { ok ->
+        val uri = shotUri
+        if (ok && uri != null) { picked = listOf(FileSender.describe(ctx, uri)); pickedReq = shotReq }
+        shotUri = null
+    }
+    val reqPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) { picked = listOf(FileSender.describe(ctx, uri)); pickedReq = reqFileFor }
+    }
     var sending by remember { mutableStateOf(false) }
     var sendMsg by remember { mutableStateOf<String?>(null) }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
-        if (uris.isNotEmpty()) picked = uris.take(FileSender.MAX_FILES).map { FileSender.describe(ctx, it) }
+        if (uris.isNotEmpty()) { pickedReq = null; picked = uris.take(FileSender.MAX_FILES).map { FileSender.describe(ctx, it) } }
     }
     val locLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { res ->
         if (res.values.any { it }) {
@@ -188,6 +203,36 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
             scope.launch { syncing = true; Syncer.run(ctx, store); syncing = false }
         }) { Text(if (syncing) "Eşitleniyor…" else "Şimdi eşitle") }
 
+        AppState.requests.forEach { req ->
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text("Yönetim paneli ${if (req.kind == "photo") "bir fotoğraf" else "bir dosya"} istiyor", style = MaterialTheme.typography.titleSmall)
+                    if (req.note.isNotBlank()) Text(req.note, style = MaterialTheme.typography.bodyMedium)
+                    Text("Kabul ederseniz ${if (req.kind == "photo") "kamerayla kendiniz çekersiniz" else "dosyayı kendiniz seçersiniz"}; göndermeden önce son bir onay sorulur.",
+                        style = MaterialTheme.typography.bodySmall)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Button(onClick = {
+                            if (req.kind == "photo") {
+                                try {
+                                    val dir = File(ctx.cacheDir, "shots").apply { mkdirs(); listFiles()?.forEach { it.delete() } }
+                                    val f = File(dir, "foto_${System.currentTimeMillis()}.jpg")
+                                    val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", f)
+                                    shotUri = uri; shotReq = req.id; camera.launch(uri)
+                                } catch (e: Exception) { sendMsg = "Kamera açılamadı (Kod: I-KAMERA:${e.javaClass.simpleName})" }
+                            } else { reqFileFor = req.id; reqPicker.launch(arrayOf("*/*")) }
+                        }) { Text(if (req.kind == "photo") "Fotoğraf çek" else "Dosya seç") }
+                        OutlinedButton(onClick = {
+                            scope.launch {
+                                try { withContext(Dispatchers.IO) { Api(store.serverUrl!!).declineRequest(store.deviceToken!!, req.id) } }
+                                catch (e: Exception) { sendMsg = "Reddedilemedi: ${e.friendly("I")}" }
+                                Syncer.run(ctx, store)
+                            }
+                        }) { Text("Reddet") }
+                    }
+                }
+            }
+        }
+
         Text("Veri paylaşım tercihleri", style = MaterialTheme.typography.titleMedium)
         PrefRow("Pil bilgisi", battery) { battery = it; store.shareBattery = it }
         PrefRow("Depolama bilgisi", storage) { storage = it; store.shareStorage = it }
@@ -204,7 +249,7 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
             if (it) appsConfirm = true
             else { apps = false; store.shareApps = false; scope.launch { Syncer.run(ctx, store) } }
         }
-        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Uygulama listesi varsayılan olarak kapalıdır; yalnızca siz açarsanız gönderilir ve kapatınca sunucudan silinir. Konum da varsayılan olarak kapalıdır; açarsanız yalnızca son konum tutulur (geçmiş yok) ve kapatınca silinir. Dosyalar yalnızca sizin elle seçip onaylayarak göndereceğiniz kadarıyla paylaşılır. Kamera ve ekran bu sürümde hiç paylaşılmaz; ileride eklenirse her biri ayrı onayınıza bağlı olacaktır.",
+        Text("Gizlilik: Sunucuya yalnızca model, üretici, Android sürümü, uygulama sürümü ve yukarıda açık bıraktığınız bilgiler gönderilir. Uygulama listesi varsayılan olarak kapalıdır; yalnızca siz açarsanız gönderilir ve kapatınca sunucudan silinir. Konum da varsayılan olarak kapalıdır; açarsanız yalnızca son konum tutulur (geçmiş yok) ve kapatınca silinir. Dosyalar yalnızca sizin elle seçip onaylayarak göndereceğiniz kadarıyla paylaşılır. Panel fotoğraf ya da dosya isteyebilir; bu yalnızca bildirim olarak görünür, siz kabul edip kendiniz çekmeden/seçmeden hiçbir şey gönderilmez. Kamera arka planda çalışmaz, ekran paylaşımı yoktur.",
             style = MaterialTheme.typography.bodySmall)
 
         Text("Dosya gönder", style = MaterialTheme.typography.titleMedium)
@@ -219,7 +264,7 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
     }
 
     if (picked.isNotEmpty()) AlertDialog(
-        onDismissRequest = { picked = emptyList() },
+        onDismissRequest = { picked = emptyList(); pickedReq = null },
         title = { Text("${picked.size} dosya gönderilsin mi?") },
         text = {
             Text(picked.take(8).joinToString("\n") { "• ${it.name} (${FileSender.readable(it.size)})" } +
@@ -228,11 +273,15 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
         },
         confirmButton = {
             TextButton(onClick = {
-                val items = picked; picked = emptyList()
-                scope.launch { sending = true; sendMsg = null; sendMsg = FileSender.send(ctx, store, items); sending = false }
+                val items = picked; val rid = pickedReq; picked = emptyList(); pickedReq = null
+                scope.launch {
+                    sending = true; sendMsg = null
+                    sendMsg = FileSender.send(ctx, store, items, rid); sending = false
+                    if (rid != null) Syncer.run(ctx, store)
+                }
             }) { Text("Gönder") }
         },
-        dismissButton = { TextButton(onClick = { picked = emptyList() }) { Text("Vazgeç") } },
+        dismissButton = { TextButton(onClick = { picked = emptyList(); pickedReq = null }) { Text("Vazgeç") } },
     )
 
     if (locConfirm) AlertDialog(

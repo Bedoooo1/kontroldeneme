@@ -14,8 +14,8 @@ from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db import get_db
 from app.deps import current_device
-from app.models import Device, DeviceApps, DeviceFile, DeviceLocation, DeviceMetric, PairingCode, utcnow
-from app.schemas import AppsIn, FileOut, LocationIn, PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
+from app.models import Device, DeviceApps, DeviceFile, DeviceLocation, DeviceMetric, DeviceRequest, PairingCode, utcnow
+from app.schemas import AppsIn, FileOut, LocationIn, RequestItems, PairClaimIn, PairClaimOut, PairStatusOut, ReportIn
 from app.services.common import add_event, audit, push_device
 
 s = get_settings()
@@ -196,7 +196,46 @@ async def put_file(request: Request, device: Device = Depends(current_device), d
                      mime=(request.headers.get("content-type") or "application/octet-stream")[:127],
                      size=total, data=b"".join(chunks))
     db.add(row)
+    await db.flush()
+    rid = request.headers.get("x-request-id")
+    if rid:  # dosya, cihaz sahibinin kabul ettiği bir isteği karşılıyorsa isteği kapat
+        try:
+            req = await db.scalar(select(DeviceRequest).where(
+                DeviceRequest.id == uuid.UUID(rid), DeviceRequest.device_id == device.id, DeviceRequest.status == "pending"))
+        except ValueError:
+            req = None
+        if req is not None:
+            req.status, req.resolved_at, req.file_id = "done", utcnow(), row.id
     add_event(db, device, "file_received", f"{row.name} ({total} bayt)")
     await db.commit()
     await push_device(device)
     return row
+
+
+@router.get("/requests", response_model=RequestItems, dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def pending_requests(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    """Panelden gelen, henüz yanıtlanmamış istekler (24 saatten eskiler kapanır)."""
+    now = utcnow()
+    rows = (await db.scalars(select(DeviceRequest).where(DeviceRequest.device_id == device.id,
+                                                         DeviceRequest.status == "pending")
+                             .order_by(DeviceRequest.created_at))).all()
+    live = []
+    for r in rows:
+        if r.created_at <= now - timedelta(hours=24):
+            r.status, r.resolved_at = "expired", now
+        else:
+            live.append(r)
+    await db.commit()
+    return RequestItems(items=live)
+
+
+@router.post("/requests/{request_id}/decline", status_code=204,
+             dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def decline_request(request_id: uuid.UUID, device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    row = await db.scalar(select(DeviceRequest).where(DeviceRequest.id == request_id, DeviceRequest.device_id == device.id,
+                                                      DeviceRequest.status == "pending"))
+    if row is None:
+        raise HTTPException(404, "İstek bulunamadı.")
+    row.status, row.resolved_at = "declined", utcnow()
+    add_event(db, device, "request_declined", row.kind)
+    await db.commit()
