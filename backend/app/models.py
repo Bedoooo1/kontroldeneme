@@ -93,6 +93,10 @@ class Device(Base):
     # pending | active | revoked | rejected
     status: Mapped[str] = mapped_column(String(16), default="pending", index=True)
     token_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, unique=True)
+    # Token döndürme: eski token kısa süre geçerli kalır (yanıt kaybolursa cihaz kilitlenmesin).
+    token_prev_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, index=True)
+    token_prev_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    token_rotated_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     poll_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
     claim_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     model: Mapped[str] = mapped_column(String(120), default="")

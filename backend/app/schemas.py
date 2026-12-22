@@ -68,6 +68,13 @@ class ResetConfirmIn(BaseModel):
     _strong = field_validator("new_password")(RegisterIn.strong.__func__)
 
 
+class PasswordChangeIn(BaseModel):
+    current_password: str = Field(max_length=128)
+    new_password: str = Field(min_length=10, max_length=128)
+
+    _strong = field_validator("new_password")(RegisterIn.strong.__func__)
+
+
 class TotpSetupOut(BaseModel):
     secret: str
     otpauth_uri: str

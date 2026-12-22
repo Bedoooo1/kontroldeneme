@@ -15,7 +15,7 @@ from app.core.ratelimit import client_ip, limiter, rate_limit
 from app.db import get_db
 from app.deps import current_auth, current_user
 from app.models import AuthSession, PasswordReset, User, utcnow
-from app.schemas import (LoginIn, MfaLoginIn, RegisterIn, ResetConfirmIn, ResetRequestIn, SessionOut,
+from app.schemas import (LoginIn, MfaLoginIn, PasswordChangeIn, RegisterIn, ResetConfirmIn, ResetRequestIn, SessionOut,
                          TokenOut, TotpCodeIn, TotpDisableIn, TotpSetupOut, UserOut)
 from app.services.common import audit
 
@@ -214,6 +214,24 @@ async def logout_all(request: Request, response: Response, user: User = Depends(
     audit(db, request, user.id, "logout_all")
     await db.commit()
     _clear_cookies(response)
+
+
+@router.post("/password/change", status_code=204, dependencies=[Depends(rate_limit("login", lambda: s.rl_login))])
+async def change_password(body: PasswordChangeIn, request: Request, auth=Depends(current_auth),
+                          db: AsyncSession = Depends(get_db)):
+    """Oturum açıkken parola değiştirir: güncel parola şart; geçerli oturum dışındaki tüm oturumlar kapatılır."""
+    user, cur = auth
+    if not sec.verify_password(body.current_password, user.password_hash):
+        audit(db, request, user.id, "password_change_failed")
+        await db.commit()
+        raise HTTPException(400, "Güncel parola hatalı.")
+    if body.new_password == body.current_password:
+        raise HTTPException(400, "Yeni parola güncel parolayla aynı olamaz.")
+    user.password_hash = sec.hash_password(body.new_password)
+    await db.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.id != cur.id,
+                                               AuthSession.revoked_at.is_(None)).values(revoked_at=utcnow()))
+    audit(db, request, user.id, "password_changed")
+    await db.commit()
 
 
 # ---- Şifre yenileme ----

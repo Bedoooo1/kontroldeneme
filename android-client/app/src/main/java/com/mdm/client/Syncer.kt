@@ -120,6 +120,17 @@ object Syncer {
         store.seenRequests = ids
     }
 
+    private const val TOKEN_MAX_AGE_MS = 30L * 24 * 60 * 60 * 1000
+
+    /** Cihaz tokenı 30 günde bir yenilenir; çalınmış bir token sınırsız süre geçerli kalmaz. */
+    private fun rotateTokenIfDue(store: Store, api: Api, token: String) {
+        val now = System.currentTimeMillis()
+        if (store.tokenAt == 0L) { store.tokenAt = now; return }
+        if (now - store.tokenAt < TOKEN_MAX_AGE_MS) return
+        store.deviceToken = api.rotateToken(token)
+        store.tokenAt = now
+    }
+
     private const val LOC_INTERVAL_MS = 5 * 60 * 1000L
 
     /** Açıksa son konum ~5 dakikada bir gönderilir; kapalıysa ya da sistem izni geri alındıysa sunucudaki kopya silinir. */
@@ -173,6 +184,7 @@ object Syncer {
             extra("U", "Uygulama listesi") { syncApps(ctx, store, api, token) }
             extra("I", "İstekler") { syncRequests(ctx, store, api, token) }
             extra("L", "Konum") { syncLocation(ctx, store, api, token) }
+            extra("T", "Anahtar yenileme") { rotateTokenIfDue(store, api, token) }   // en sonda: diğer istekler eski tokenla biter
         } catch (e: ApiException) {
             if (e.code == 401) {
                 store.clearAll()

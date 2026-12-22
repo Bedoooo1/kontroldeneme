@@ -37,6 +37,9 @@ class Store(context: Context) {
     var deviceToken: String?
         get() = prefs.getString("device_token", null)
         set(v) = prefs.edit { putString("device_token", v) }
+    var tokenAt: Long   // tokenın son yenilendiği zaman (0 = henüz kaydedilmedi)
+        get() = prefs.getLong("token_at", 0L)
+        set(v) = prefs.edit { putLong("token_at", v) }
     var lastSync: Long
         get() = prefs.getLong("last_sync", 0L)
         set(v) = prefs.edit { putLong("last_sync", v) }
@@ -88,6 +91,6 @@ class Store(context: Context) {
     fun clearAll() = prefs.edit {
         remove("device_id"); remove("poll_secret"); remove("device_token"); remove("last_sync")
         remove("apps_hash"); remove("apps_pushed_at"); remove("apps_on_server"); remove("share_apps")
-        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server"); remove("seen_requests")
+        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server"); remove("seen_requests"); remove("token_at")
     }
 }

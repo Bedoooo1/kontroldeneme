@@ -130,6 +130,10 @@ class Api(private val base: String) {
         call("POST", "/agent/requests/$id/decline", headers = mapOf("Authorization" to "Bearer $token"))
     }
 
+    /** Yeni cihaz tokenını alır; eski token sunucuda kısa süre daha geçerli kalır. */
+    fun rotateToken(token: String): String =
+        call("POST", "/agent/rotate-token", headers = mapOf("Authorization" to "Bearer $token"))!!.getString("device_token")
+
     fun unpair(token: String) {
         call("POST", "/agent/unpair", headers = mapOf("Authorization" to "Bearer $token"))
     }

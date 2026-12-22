@@ -125,3 +125,25 @@ async def test_login_rate_limit(client):
 async def test_security_headers(client):
     r = await client.get("/api/health")
     assert r.headers["x-content-type-options"] == "nosniff" and r.headers["x-frame-options"] == "DENY"
+
+
+async def test_change_password_revokes_other_sessions(client):
+    h1 = await make_user(client)
+    # İkinci oturum (aynı hesap)
+    r = await client.post("/api/auth/login", json={"email": "a@example.com", "password": PASSWORD})
+    h2 = {"Authorization": f"Bearer {r.json()['access_token']}"}
+    assert (await client.get("/api/auth/me", headers=h2)).status_code == 200
+    bad = await client.post("/api/auth/password/change", headers=h1, json={"current_password": "yanlis-Parola1", "new_password": "Yeni-Parola-2026x"})
+    assert bad.status_code == 400
+    same = await client.post("/api/auth/password/change", headers=h1, json={"current_password": PASSWORD, "new_password": PASSWORD})
+    assert same.status_code == 400
+    weak = await client.post("/api/auth/password/change", headers=h1, json={"current_password": PASSWORD, "new_password": "1234567890"})
+    assert weak.status_code == 422
+    ok = await client.post("/api/auth/password/change", headers=h1, json={"current_password": PASSWORD, "new_password": "Yeni-Parola-2026x"})
+    assert ok.status_code == 204
+    assert (await client.get("/api/auth/me", headers=h1)).status_code == 200      # geçerli oturum sürer
+    assert (await client.get("/api/auth/me", headers=h2)).status_code == 401      # diğer oturum kapandı
+    assert (await client.post("/api/auth/login", json={"email": "a@example.com", "password": PASSWORD})).status_code == 401
+    assert (await client.post("/api/auth/login", json={"email": "a@example.com", "password": "Yeni-Parola-2026x"})).status_code == 200
+    # Oturumsuz çağrı reddedilir
+    assert (await client.post("/api/auth/password/change", json={"current_password": "x", "new_password": "Yeni-Parola-2026y"})).status_code == 401

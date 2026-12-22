@@ -30,5 +30,5 @@ export const AUDIT_LABELS: Record<string, string> = {
   pairing_code_created: "Eşleştirme kodu üretildi", pairing_key_rotated: "Eşleştirme anahtarı yenilendi",
   device_pair_requested: "Cihaz eşleştirme istedi", device_approved: "Cihaz onaylandı", device_rejected: "Cihaz reddedildi",
   device_revoked: "Cihaz bağlantısı iptal edildi", device_deleted: "Cihaz silindi", device_renamed: "Cihaz yeniden adlandırıldı",
-  device_unpaired_by_device: "Cihaz bağlantıyı kaldırdı", file_downloaded: "Dosya indirildi", request_created: "İstek gönderildi", file_deleted: "Dosya silindi",
+  device_unpaired_by_device: "Cihaz bağlantıyı kaldırdı", file_downloaded: "Dosya indirildi", password_changed: "Parola değiştirildi", password_change_failed: "Parola değiştirme denemesi başarısız", request_created: "İstek gönderildi", file_deleted: "Dosya silindi",
 };

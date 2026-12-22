@@ -29,6 +29,33 @@ function TwoFactor() {
   );
 }
 
+function ChangePassword({ onDone }: { onDone: () => void }) {
+  const [cur, setCur] = useState(""); const [next, setNext] = useState(""); const [again, setAgain] = useState("");
+  const [error, setError] = useState(""); const [ok, setOk] = useState(false);
+  const submit = async () => {
+    setError(""); setOk(false);
+    if (next !== again) { setError("Yeni parolalar aynı değil."); return; }
+    try {
+      await api("/auth/password/change", { method: "POST", json: { current_password: cur, new_password: next } });
+      setOk(true); setCur(""); setNext(""); setAgain(""); onDone();
+    } catch (e) { setError((e as ApiError).message); }
+  };
+  return (
+    <div className="card p-5">
+      <h2 className="font-medium">Parolayı değiştir</h2>
+      <p className="mb-3 text-sm text-muted">Değiştirince bu oturum dışındaki tüm oturumlar kapatılır.</p>
+      <div className="grid max-w-md gap-2">
+        <ErrorText msg={error} />
+        {ok && <p className="text-sm text-ok">Parola değiştirildi; diğer oturumlar kapatıldı.</p>}
+        <input className="input" type="password" placeholder="Güncel parola" autoComplete="current-password" value={cur} onChange={(e) => setCur(e.target.value)} />
+        <input className="input" type="password" placeholder="Yeni parola (en az 10 karakter)" autoComplete="new-password" value={next} onChange={(e) => setNext(e.target.value)} />
+        <input className="input" type="password" placeholder="Yeni parola (tekrar)" autoComplete="new-password" value={again} onChange={(e) => setAgain(e.target.value)} />
+        <button className="btn-primary" disabled={!cur || next.length < 10} onClick={submit}>Parolayı değiştir</button>
+      </div>
+    </div>
+  );
+}
+
 export default function Security() {
   const { logout } = useAuth();
   const [sessions, setSessions] = useState<SessionInfo[]>([]); const [msg, setMsg] = useState("");
@@ -37,6 +64,7 @@ export default function Security() {
   return (
     <div className="space-y-6">
       <div><h1 className="text-2xl font-semibold">Güvenlik</h1><p className="text-sm text-muted">Hesap ve oturum ayarları</p></div>
+      <ChangePassword onDone={load} />
       <TwoFactor />
       <div className="card p-5">
         <h2 className="mb-3 font-medium">Aktif oturumlar</h2>

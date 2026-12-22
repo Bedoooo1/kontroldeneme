@@ -115,7 +115,7 @@ private fun WaitingScreen(store: Store, onPaired: () -> Unit) {
                 val st = withContext(Dispatchers.IO) { api.pairStatus(store.deviceId!!, store.pollSecret!!) }
                 when {
                     st.status == "active" && st.token != null -> {
-                        store.deviceToken = st.token; store.pollSecret = null
+                        store.deviceToken = st.token; store.tokenAt = System.currentTimeMillis(); store.pollSecret = null
                         onPaired(); AppState.screen = Screen.STATUS; return@LaunchedEffect
                     }
                     st.status == "pending" -> info = "Panelde onay bekleniyor…"

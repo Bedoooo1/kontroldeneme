@@ -113,6 +113,7 @@ async def report(body: ReportIn, request: Request, device: Device = Depends(curr
 async def unpair(request: Request, device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
     """Kullanıcı cihaz üzerinden bağlantıyı kaldırır (her zaman mümkün)."""
     device.status, device.token_hash, device.revoked_at = "revoked", None, utcnow()
+    device.token_prev_hash = device.token_prev_until = None
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
     await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
     add_event(db, device, "unpaired_by_device")
@@ -239,3 +240,15 @@ async def decline_request(request_id: uuid.UUID, device: Device = Depends(curren
     row.status, row.resolved_at = "declined", utcnow()
     add_event(db, device, "request_declined", row.kind)
     await db.commit()
+
+
+@router.post("/rotate-token", dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
+async def rotate_token(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
+    """Cihaz tokenını yeniler. Eski token 10 dakika daha geçerli kalır (yanıt kaybolursa cihaz kilitlenmesin)."""
+    token = "dvc_" + sec.new_token(48)
+    now = utcnow()
+    device.token_prev_hash, device.token_prev_until = device.token_hash, now + timedelta(minutes=10)
+    device.token_hash, device.token_rotated_at = sec.sha256(token), now
+    add_event(db, device, "token_rotated")
+    await db.commit()
+    return {"device_token": token}

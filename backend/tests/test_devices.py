@@ -279,3 +279,30 @@ async def test_requests_flow_and_isolation(client):
     assert (await client.delete(f"/api/devices/{did}/requests/{others[1]}", headers=h)).status_code == 204
     left = (await client.get("/api/agent/requests", headers=dh)).json()["items"]
     assert left == []
+
+
+async def test_device_token_rotation_grace_and_revoke(client):
+    from datetime import timedelta
+    from sqlalchemy import update
+    from app.db import SessionLocal
+    from app.models import Device, utcnow
+    h = await make_user(client)
+    claim, old = await pair_device(client, h)
+    did, oh = claim["device_id"], {"Authorization": f"Bearer {old}"}
+    r = await client.post("/api/agent/rotate-token", headers=oh)
+    assert r.status_code == 200
+    new = r.json()["device_token"]
+    assert new != old and new.startswith("dvc_")
+    nh = {"Authorization": f"Bearer {new}"}
+    assert (await client.get("/api/agent/requests", headers=nh)).status_code == 200
+    assert (await client.get("/api/agent/requests", headers=oh)).status_code == 200   # kısa süreli tolerans
+    # Tolerans bitince eski token geçersiz
+    async with SessionLocal() as db:
+        await db.execute(update(Device).values(token_prev_until=utcnow() - timedelta(seconds=1)))
+        await db.commit()
+    assert (await client.get("/api/agent/requests", headers=oh)).status_code == 401
+    assert (await client.get("/api/agent/requests", headers=nh)).status_code == 200
+    # Panel yetkisiyle döndürme yapılamaz; iptalde yeni token da geçersiz
+    assert (await client.post("/api/agent/rotate-token", headers=h)).status_code == 401
+    assert (await client.post(f"/api/devices/{did}/revoke", headers=h)).status_code == 200
+    assert (await client.get("/api/agent/requests", headers=nh)).status_code == 401

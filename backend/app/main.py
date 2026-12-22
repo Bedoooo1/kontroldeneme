@@ -7,7 +7,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from starlette.middleware.base import BaseHTTPMiddleware
 
 from app.core.config import get_settings
-from app.db import init_models
+from app.migrate import prepare_database
 from app.routers import agent, auth, devices, ws
 from app.services import presence
 
@@ -17,7 +17,7 @@ settings = get_settings()
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    await init_models()  # TODO: Alembic migrasyonlarına geçilecek
+    await prepare_database()
     task = asyncio.create_task(presence.run_forever())
     yield
     task.cancel()

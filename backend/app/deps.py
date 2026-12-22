@@ -1,7 +1,7 @@
 import uuid
 
 from fastapi import Depends, Header, HTTPException, Request
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.security import decode_token, sha256
@@ -54,8 +54,10 @@ async def current_device(request: Request, authorization: str | None = Header(de
     token = _bearer(authorization)
     if not token:
         raise _unauth()
-    device = await db.scalar(select(Device).where(Device.token_hash == sha256(token),
-                                                  Device.status == "active"))
+    h = sha256(token)
+    device = await db.scalar(select(Device).where(
+        Device.status == "active",
+        or_(Device.token_hash == h, and_(Device.token_prev_hash == h, Device.token_prev_until > utcnow()))))
     if not device:
         raise _unauth()
     return device

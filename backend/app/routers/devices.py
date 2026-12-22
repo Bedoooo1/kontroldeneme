@@ -116,6 +116,7 @@ async def revoke(request: Request, device: Device = Depends(owned_device), db: A
     if device.status in ("revoked", "rejected"):
         raise HTTPException(409, "Cihaz zaten bağlı değil.")
     device.status, device.token_hash, device.poll_hash = "revoked", None, None
+    device.token_prev_hash = device.token_prev_until = None
     device.revoked_at = utcnow()
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
     await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
