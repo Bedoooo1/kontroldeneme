@@ -27,7 +27,7 @@ Kod biçimi: `<ALAN>-<NEDEN>`
 | `-500` | Sunucu içi hata | `docker compose logs backend --tail 40` çıktısını gönder |
 | `-502`, `-503`, `-504` | Backend çalışmıyor / yanıt vermiyor | `docker compose ps -a` ve backend logu |
 | `-AG` | Ağ hatası: sunucuya ulaşılamadı | Aynı Wi-Fi, doğru IP, güvenlik duvarı |
-| `-GECERSIZ` | Girilen değer geçersiz (ör. sunucu adresi) | Gerçek IP ile `http://192.168.x.x:8080` yaz |
+| `-GECERSIZ` | Girilen ya da uygulamanın ürettiği değer geçersiz (ör. sunucu adresi); metin nedeni söyler | Metni ve kodu gönder |
 | `-HATA:<Sınıf>` | Beklenmeyen uygulama hatası; `<Sınıf>` istisna adıdır | Kodu aynen gönder |
 
 Yalnızca dosya gönderimine özel kodlar:

@@ -35,7 +35,7 @@ object FileSender {
 
     /** İçeriği önce geçici dosyaya kopyalar: boyutu bilmeyen sağlayıcılarda da çalışır ve gönderilen uzunluk kesin olur. */
     private fun stage(ctx: Context, p: Picked): java.io.File {
-        val tmp = java.io.File.createTempFile("up", null, ctx.cacheDir)
+        val tmp = java.io.File.createTempFile("upload", ".tmp", ctx.cacheDir)
         try {
             val input = ctx.contentResolver.openInputStream(p.uri) ?: throw AppError("D-ACMA", "Dosya açılamadı")
             var n = 0L
