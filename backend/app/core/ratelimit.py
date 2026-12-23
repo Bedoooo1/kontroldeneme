@@ -21,6 +21,10 @@ class RateLimiter:
         q = self._hits[key]
         while q and q[0] <= now - window:
             q.popleft()
+        self._calls = getattr(self, "_calls", 0) + 1
+        if self._calls % 1000 == 0:  # bellek: boş kovaları süpür
+            for k in [k for k, v in self._hits.items() if not v and k != key]:
+                del self._hits[k]
         if len(q) >= limit:
             retry = max(1, int(window - (now - q[0])))
             raise HTTPException(429, "Çok fazla istek. Lütfen biraz bekleyin.",

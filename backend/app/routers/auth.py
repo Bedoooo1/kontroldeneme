@@ -1,3 +1,4 @@
+import asyncio
 import hmac
 import logging
 import uuid
@@ -69,7 +70,7 @@ async def _issue_session(db: AsyncSession, user: User, request: Request, respons
 async def register(body: RegisterIn, request: Request, db: AsyncSession = Depends(get_db)):
     if body.password.lower().split("@")[0] == body.email.split("@")[0]:
         raise HTTPException(422, "Parola e-posta adresinizden türetilmemeli.")
-    user = User(email=body.email, password_hash=sec.hash_password(body.password))
+    user = User(email=body.email, password_hash=await asyncio.to_thread(sec.hash_password, body.password))
     db.add(user)
     try:
         await db.flush()
@@ -88,7 +89,7 @@ async def login(body: LoginIn, request: Request, response: Response, db: AsyncSe
     user = await db.scalar(select(User).where(User.email == body.email))
     if user and user.locked_until and user.locked_until > utcnow():
         raise HTTPException(429, "Hesap geçici olarak kilitlendi. Daha sonra tekrar deneyin.")
-    ok = sec.verify_password(body.password, user.password_hash if user else None)
+    ok = await asyncio.to_thread(sec.verify_password, body.password, user.password_hash if user else None)
     if not user or not ok or not user.is_active:
         if user:
             user.failed_attempts += 1
@@ -221,13 +222,13 @@ async def change_password(body: PasswordChangeIn, request: Request, auth=Depends
                           db: AsyncSession = Depends(get_db)):
     """Oturum açıkken parola değiştirir: güncel parola şart; geçerli oturum dışındaki tüm oturumlar kapatılır."""
     user, cur = auth
-    if not sec.verify_password(body.current_password, user.password_hash):
+    if not await asyncio.to_thread(sec.verify_password, body.current_password, user.password_hash):
         audit(db, request, user.id, "password_change_failed")
         await db.commit()
         raise HTTPException(400, "Güncel parola hatalı.")
     if body.new_password == body.current_password:
         raise HTTPException(400, "Yeni parola güncel parolayla aynı olamaz.")
-    user.password_hash = sec.hash_password(body.new_password)
+    user.password_hash = await asyncio.to_thread(sec.hash_password, body.new_password)
     await db.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.id != cur.id,
                                                AuthSession.revoked_at.is_(None)).values(revoked_at=utcnow()))
     audit(db, request, user.id, "password_changed")
@@ -259,7 +260,7 @@ async def reset_confirm(body: ResetConfirmIn, request: Request, db: AsyncSession
     if not pr or pr.used_at or pr.expires_at <= utcnow():
         raise HTTPException(400, "Bağlantı geçersiz veya süresi dolmuş.")
     user = await db.get(User, pr.user_id)
-    user.password_hash = sec.hash_password(body.new_password)
+    user.password_hash = await asyncio.to_thread(sec.hash_password, body.new_password)
     user.failed_attempts, user.locked_until = 0, None
     pr.used_at = utcnow()
     # Tüm oturumları sonlandır
@@ -298,7 +299,7 @@ async def totp_disable(body: TotpDisableIn, request: Request, user: User = Depen
                        db: AsyncSession = Depends(get_db)):
     secret = sec.decrypt(user.totp_secret_enc) if user.totp_secret_enc else None
     counter = sec.verify_totp(secret, body.code, user.totp_last_counter) if secret else None
-    if not user.totp_enabled or counter is None or not sec.verify_password(body.password, user.password_hash):
+    if not user.totp_enabled or counter is None or not await asyncio.to_thread(sec.verify_password, body.password, user.password_hash):
         raise HTTPException(400, "Parola veya kod hatalı.")
     user.totp_enabled, user.totp_secret_enc, user.totp_last_counter = False, None, 0
     audit(db, request, user.id, "2fa_disabled")

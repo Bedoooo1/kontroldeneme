@@ -1,4 +1,4 @@
-# Proje Durumu (son güncelleme: 2026-12-21)
+# Proje Durumu (son güncelleme: 2026-12-23)
 
 Yeni oturumda önce bu dosyayı, sonra README.md ve ARCHITECTURE.md'yi oku. Kullanıcı Türkçe konuşur, kısa ve pratik yanıt ister.
 
@@ -24,8 +24,30 @@ Yeni oturumda önce bu dosyayı, sonra README.md ve ARCHITECTURE.md'yi oku. Kull
 ## Hata kodları
 Android ve panel hata mesajları `(Kod: ...)` ile biter; anlamları `HATA_KODLARI.md` içinde. Kullanıcı kodu yazınca o tablodan çözüm bul. Yeni özellik eklerken hataları `friendly("<ALAN>")` ya da `AppError("<KOD>", ...)` ile üret ve tabloya ekle.
 
+## Eklenenler (Aralık 23)
+- **Alembic**: şema değişikliği artık `backend/app/migrations/versions/` içine yeni dosyayla yapılır (create_all değil). Açılışta `prepare_database()` otomatik yükseltir; eski (Alembic'siz) PostgreSQL veritabanı damgalanıp yükseltilir.
+- **Parola değiştirme** (`POST /auth/password/change`, panel > Güvenlik): diğer oturumlar kapanır.
+- **Cihaz token döndürme**: telefon 30 günde bir yeniler; eski token 10 dk tolerans, ama yalnız güncel token yenileme yapabilir.
+- **Telefonda etkinlik günlüğü**, durum göstergesi, tema; panelde cihaz arama/filtre/sıralama/paylaşım rozetleri.
+- **Güvenlik denetimi düzeltmeleri**: Unicode dosya adı indirme 500'ü (RFC 5987), WS'te ping dışı mesajda bağlantı kesme, izin geri alınınca sunucudaki konum/uygulama listesinin silinmesi, eşleştirme kodunun atomik tek kullanımı, kota/istek limiti yarışlarına karşı cihaz satırı kilidi, 35 günden eski metriklerin silinmesi, Argon2'nin event loop'u bloklamaması, hız sınırı belleğinin temizlenmesi, metrik uç noktasında en yeni noktaların döndürülmesi.
+- Test: SQLite 32 geçti; PostgreSQL 16'da 34 geçti (göç testleri dahil).
+
+## Denetimde bulunup bilerek ertelenenler
+- Refresh token eşzamanlı yenileme yarışı (iki sekme) nadiren oturumu düşürebilir; satır kilidi + kısa tolerans planlı.
+- Hesap başına giriş kovası, hedefli kilitleme (DoS) yapabilir; 2FA için ayrı sayaç yok.
+- 2FA sırları ve eşleştirme HMAC'i `SECRET_KEY`'den türer: anahtar değişirse 2FA sıfırlanır (anahtar döndürme yok).
+- Hesap silme ucu ve denetim/olay kayıtları için saklama süresi yok.
+- WS gönderimlerinde zaman aşımı / kullanıcı başına bağlantı sınırı yok; oturum iptali açık WS'i hemen kapatmaz (en geç sonraki ping'de kapanır).
+- `docker-compose.yml` varsayılanı `MDM_ENV=development` (LAN/http için); bu modda parola sıfırlama jetonu loga yazılır, internete açarken `production` yapın.
+
+## Güncelleme prosedürü (Windows, Docker)
+1. Yeni zip'i aç; **eski `.env` dosyasını yeni klasöre kopyala** (parola farklı olursa backend düşer).
+2. `docker compose up -d --build` (Alembic şemayı kendisi yükseltir; veri korunur). `down -v` KULLANMA.
+3. APK: GitHub Actions çıktısından yeni `mdm-client-debug-apk` indirilip telefona kurulur.
+
 ## Bilinen eksikler (dürüst liste)
-- Alembic, Redis, SMTP yok; oturum açıkken parola değiştirme ucu yok; cihaz token'ı süresiz.
+- Redis, SMTP yok.
+- Android 15'te `dataSync` servisi 6 saat/24 saat sınırına tabidir; süre dolunca `onTimeout` bildirim gösterir, kullanıcı uygulamayı açınca yeniden başlar (`specialUse` türü gerçek cihazda test edilmeden eklenmedi).
 - Android: açılışta servis kendiliğinden başlamaz; release imzası yok (yalnız debug APK, cleartext http yalnız debug).
 - Android uygulaması yeni özellikler için CI'da derlenir ama gerçek cihazda her yeni özellik kullanıcıyla test edilmeli.
 - İnternete açık sunucu (alan adı + HTTPS) ertelendi; `deploy/nginx/tls.conf.example` hazır şablon.

@@ -1,6 +1,7 @@
 from datetime import timedelta
 
 import re
+from urllib.parse import quote
 import uuid as _uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
@@ -153,9 +154,10 @@ async def device_events(limit: int = Query(50, ge=1, le=200), device: Device = D
 async def device_metrics(hours: int = Query(24, ge=1, le=24 * 30), device: Device = Depends(owned_device),
                          db: AsyncSession = Depends(get_db)):
     since = utcnow() - timedelta(hours=hours)
-    return (await db.scalars(select(DeviceMetric).where(DeviceMetric.device_id == device.id,
+    rows = (await db.scalars(select(DeviceMetric).where(DeviceMetric.device_id == device.id,
                                                         DeviceMetric.ts >= since)
-                             .order_by(DeviceMetric.ts).limit(2000))).all()
+                             .order_by(DeviceMetric.ts.desc()).limit(2000))).all()
+    return list(reversed(rows))
 
 
 @router.get("/devices/{device_id}/apps", response_model=AppsOut)
@@ -195,12 +197,13 @@ async def _file_of(db: AsyncSession, device: Device, file_id: _uuid.UUID, with_d
 async def download_file(file_id: _uuid.UUID, request: Request, device: Device = Depends(owned_device),
                         db: AsyncSession = Depends(get_db)):
     row = await _file_of(db, device, file_id, with_data=True)
-    safe = re.sub(r'[^\w.\- ]', "_", row.name) or "dosya"
+    safe = re.sub(r'[^\w.\- ]', "_", row.name, flags=re.ASCII) or "dosya"
+    utf8 = quote(row.name, safe="")
     audit(db, request, device.user_id, "file_downloaded", str(row.id))
     await db.commit()
     # Her zaman indirme olarak ve sabit türle sunulur: tarayıcıda içerik çalıştırılmaz.
     return Response(content=row.data, media_type="application/octet-stream",
-                    headers={"Content-Disposition": f'attachment; filename="{safe}"',
+                    headers={"Content-Disposition": f"attachment; filename=\"{safe}\"; filename*=UTF-8''{utf8}",
                              "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
 
 
@@ -222,6 +225,7 @@ async def create_request(body: RequestCreate, request: Request, device: Device =
     """Cihaz sahibinden fotoğraf/dosya ister. İstek yalnızca cihazda bildirim olarak çıkar; sahibi onaylamadıkça veri gelmez."""
     if device.status != "active":
         raise HTTPException(409, "Cihaz etkin değil.")
+    await db.execute(select(Device.id).where(Device.id == device.id).with_for_update())  # eşzamanlı POST'ları sıraya sok
     pending = await db.scalar(select(func.count(DeviceRequest.id)).where(
         DeviceRequest.device_id == device.id, DeviceRequest.status == "pending",
         DeviceRequest.created_at > utcnow() - REQUEST_TTL))

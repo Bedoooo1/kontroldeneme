@@ -306,3 +306,39 @@ async def test_device_token_rotation_grace_and_revoke(client):
     assert (await client.post("/api/agent/rotate-token", headers=h)).status_code == 401
     assert (await client.post(f"/api/devices/{did}/revoke", headers=h)).status_code == 200
     assert (await client.get("/api/agent/requests", headers=nh)).status_code == 401
+
+
+async def test_download_non_latin1_filename_and_rotate_with_stale_token(client):
+    h = await make_user(client)
+    claim, tok = await pair_device(client, h)
+    did, dh = claim["device_id"], {"Authorization": f"Bearer {tok}"}
+    r = await client.put("/api/agent/files", content=b"abc", headers={**dh, "X-File-Name": "%C5%9Fablon%20%E6%97%A5.pdf"})
+    assert r.status_code == 201, r.text
+    dl = await client.get(f"/api/devices/{did}/files/{r.json()['id']}", headers=h)
+    assert dl.status_code == 200 and dl.content == b"abc"          # eskiden 500 veriyordu
+    assert "filename*=UTF-8''%C5%9Fablon%20%E6%97%A5.pdf" in dl.headers["content-disposition"]
+    # Eski (tolerans penceresindeki) token yeni token alamaz
+    new = (await client.post("/api/agent/rotate-token", headers=dh)).json()["device_token"]
+    assert (await client.get("/api/agent/requests", headers=dh)).status_code == 200
+    assert (await client.post("/api/agent/rotate-token", headers=dh)).status_code == 401
+    assert (await client.post("/api/agent/rotate-token", headers={"Authorization": f"Bearer {new}"})).status_code == 200
+
+
+async def test_permission_revoked_in_report_deletes_server_data(client):
+    h = await make_user(client)
+    claim, tok = await pair_device(client, h)
+    did, dh = claim["device_id"], {"Authorization": f"Bearer {tok}"}
+    await client.post("/api/agent/report", json={"permissions": {"app_list": True, "location": True}}, headers=dh)
+    await client.put("/api/agent/apps", json={"apps": [{"package": "com.a", "name": "A", "version": "1"}]}, headers=dh)
+    await client.put("/api/agent/location", json={"lat": 41.0, "lon": 29.0, "accuracy": 5}, headers=dh)
+    await client.post("/api/agent/report", json={"permissions": {"app_list": False, "location": False}}, headers=dh)
+    assert (await client.get(f"/api/devices/{did}/apps", headers=h)).json()["shared"] is False
+    assert (await client.get(f"/api/devices/{did}/location", headers=h)).json()["shared"] is False
+
+
+async def test_pairing_code_atomic_single_use(client):
+    import asyncio
+    h = await make_user(client)
+    code = (await client.post("/api/devices/pairing-codes", headers=h)).json()["code"]
+    rs = await asyncio.gather(*[client.post("/api/agent/pair", json={"code": code}) for _ in range(4)])
+    assert sorted(r.status_code for r in rs).count(201) == 1

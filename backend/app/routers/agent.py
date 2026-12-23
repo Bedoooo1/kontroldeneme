@@ -6,7 +6,7 @@ from urllib.parse import unquote
 from datetime import datetime, timedelta, timezone
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request
-from sqlalchemy import delete, func, select
+from sqlalchemy import delete, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core import security as sec
@@ -33,7 +33,11 @@ async def claim(body: PairClaimIn, request: Request, db: AsyncSession = Depends(
     if (not pc or pc.used_at or pc.expires_at <= utcnow() or not user or not user.is_active
             or pc.key_id != user.pairing_key_id):
         raise HTTPException(400, "Eşleştirme kodu geçersiz veya süresi dolmuş.")
-    pc.used_at = utcnow()  # tek kullanım
+    # Tek kullanım, atomik: eşzamanlı iki istekten yalnızca biri kodu tüketir.
+    won = await db.execute(update(PairingCode).where(PairingCode.id == pc.id, PairingCode.used_at.is_(None))
+                           .values(used_at=utcnow()))
+    if won.rowcount != 1:
+        raise HTTPException(400, "Eşleştirme kodu geçersiz veya süresi dolmuş.")
     poll_secret = sec.new_token(32)
     device = Device(user_id=pc.user_id, name=(body.device_name or body.model or "Yeni Cihaz").strip()[:80],
                     status="pending", poll_hash=sec.sha256(poll_secret),
@@ -99,12 +103,18 @@ async def report(body: ReportIn, request: Request, device: Device = Depends(curr
         changed = {k: v for k, v in body.permissions.items() if device.permissions.get(k) != v}
         for k, v in changed.items():
             add_event(db, device, "permission_changed", f"{k}: {'verildi' if v else 'geri alındı'}")
+            if v is False and k == "app_list":  # paylaşım kapandıysa sunucuda veri kalmaz
+                await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
+            if v is False and k == "location":
+                await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
         device.permissions = {**device.permissions, **body.permissions}
     prev_sync = device.last_sync_at
     device.last_seen_at = device.last_sync_at = now
     if prev_sync is None or now - prev_sync >= timedelta(seconds=55):
         db.add(DeviceMetric(device_id=device.id, ts=now, battery_level=device.battery_level,
                             storage_free=device.storage_free, storage_total=device.storage_total))
+        await db.execute(delete(DeviceMetric).where(DeviceMetric.device_id == device.id,
+                                                    DeviceMetric.ts < now - timedelta(days=35)))
     await db.commit()
     await push_device(device)
 
@@ -189,6 +199,7 @@ async def put_file(request: Request, device: Device = Depends(current_device), d
         chunks.append(chunk)
     if total == 0:
         raise HTTPException(422, "Boş dosya gönderilemez.")
+    await db.execute(select(Device.id).where(Device.id == device.id).with_for_update())  # kota kontrolünü sıraya sok
     used, count = (await db.execute(select(func.coalesce(func.sum(DeviceFile.size), 0), func.count(DeviceFile.id))
                                     .where(DeviceFile.device_id == device.id))).one()
     if count >= s.max_files_per_device or used + total > s.device_file_quota_bytes:
@@ -243,8 +254,13 @@ async def decline_request(request_id: uuid.UUID, device: Device = Depends(curren
 
 
 @router.post("/rotate-token", dependencies=[Depends(rate_limit("agent", lambda: s.rl_agent))])
-async def rotate_token(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db)):
-    """Cihaz tokenını yeniler. Eski token 10 dakika daha geçerli kalır (yanıt kaybolursa cihaz kilitlenmesin)."""
+async def rotate_token(device: Device = Depends(current_device), db: AsyncSession = Depends(get_db),
+                       authorization: str | None = Header(default=None)):
+    """Cihaz tokenını yeniler. Eski token 10 dakika daha geçerli kalır (yanıt kaybolursa cihaz kilitlenmesin).
+    Ama yalnızca GÜNCEL token yenileme yapabilir: sızmış eski token kalıcı token alamaz."""
+    presented = (authorization or "")[7:].strip()
+    if not device.token_hash or not hmac.compare_digest(device.token_hash, sec.sha256(presented)):
+        raise HTTPException(401, "Kimlik doğrulama gerekli.", headers={"WWW-Authenticate": "Bearer"})
     token = "dvc_" + sec.new_token(48)
     now = utcnow()
     device.token_prev_hash, device.token_prev_until = device.token_hash, now + timedelta(minutes=10)

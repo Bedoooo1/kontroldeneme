@@ -22,7 +22,8 @@ async def panel_ws(ws: WebSocket):
         await ws.close(code=4401)
         return
     async with SessionLocal() as db:
-        res = await user_from_access_token(db, first.get("token") if first.get("type") == "auth" else None)
+        res = await user_from_access_token(
+            db, first.get("token") if isinstance(first, dict) and first.get("type") == "auth" else None)
     if not res:
         await ws.close(code=4401)
         return
@@ -32,13 +33,15 @@ async def panel_ws(ws: WebSocket):
     try:
         while True:
             msg = await asyncio.wait_for(ws.receive_json(), timeout=75)
-            if msg.get("type") == "ping":
-                async with SessionLocal() as db:
-                    # Oturum iptal edildiyse bağlantıyı kes; istemci yenileme token'ı ile yeniden auth olur
-                    if not await user_from_access_token(db, msg.get("token") or first["token"]):
-                        await ws.close(code=4401)
-                        break
-                await ws.send_json({"type": "pong"})
+            if not isinstance(msg, dict) or msg.get("type") != "ping":
+                await ws.close(code=4400)  # bilinmeyen mesaj: zaman aşımı sıfırlanmasın
+                break
+            async with SessionLocal() as db:
+                # Oturum iptal edildiyse bağlantıyı kes; istemci yenileme token'ı ile yeniden auth olur
+                if not await user_from_access_token(db, msg.get("token") or first["token"]):
+                    await ws.close(code=4401)
+                    break
+            await ws.send_json({"type": "pong"})
     except (WebSocketDisconnect, asyncio.TimeoutError):
         pass
     except Exception:  # noqa: BLE001

@@ -39,4 +39,6 @@ docker compose up --build   # panel: http://localhost:8080
 ```
 Production için HTTPS şarttır: `deploy/nginx/tls.conf.example`, `MDM_ENV=production`, `MDM_COOKIE_SECURE=true`.
 
+Güncelleme: yeni sürümü açın, **eski `.env` dosyasını kopyalayın**, `docker compose up -d --build` çalıştırın (şema Alembic ile otomatik yükselir). Şema değişikliği yaparken `backend/app/migrations/versions/` altına yeni göç ekleyin.
+
 Proje kararları: `ARCHITECTURE.md`; ilerleme ve sıradaki işler: `PROJECT_STATUS.md`.

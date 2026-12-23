@@ -38,6 +38,9 @@ Tüm panel uçları `current_user` ister; cihaz kaynakları `owned_device` bağ�
 `users, auth_sessions, password_resets, pairing_codes, devices, device_events (aktivite), device_metrics (pil/depolama zaman serisi), audit_logs`.
 Cihaz izinleri `devices.permissions` JSON'ında; anahtarlar beyaz listeden (`location, notifications, storage_files, photos, camera, screen_capture, app_list`). İzinleri **cihaz bildirir**; panel yalnız görüntüler (izin vermek/almak cihaz sahibinin işidir).
 
+## Göçler, parola ve cihaz token'ı
+Şema Alembic ile yönetilir (SQLite testlerde `create_all`). Parola oturum içinde değiştirilebilir (mevcut parola gerekir, diğer oturumlar iptal). Cihaz token'ı 30 günde bir döner; eski token 10 dk tolerans taşır ama yalnız güncel token yeniler. İzin geri alınınca (`report`) sunucudaki konum/uygulama listesi silinir. Dosya kotası ve bekleyen istek sınırı cihaz satırı kilidiyle yarışa karşı korunur.
+
 ## Güvenlik başlıkları / diğer
 CORS beyaz liste, `nosniff`, `X-Frame-Options: DENY`, CSP, `Cache-Control: no-store`, HSTS (cookie_secure). SQLi: yalnız ORM/parametreli sorgu. XSS: React kaçışlaması, dinamik HTML yok. Production'da config doğrulaması: secret ≥32 karakter, `cookie_secure` zorunlu, `/docs` kapalı.
 
