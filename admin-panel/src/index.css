@@ -14,14 +14,16 @@
 }
 
 html, body, #root { height: 100%; }
-body { background: var(--color-bg); color: #e6eaf5; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
+body { background: radial-gradient(1200px 600px at 80% -10%, rgb(99 102 241 / .12), transparent 60%), var(--color-bg); background-attachment: fixed; color: #e6eaf5; font-family: Inter, ui-sans-serif, system-ui, sans-serif; }
 
 @keyframes fadeUp { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
 @keyframes pulseDot { 0%,100% { box-shadow: 0 0 0 0 rgb(52 211 153 / .6); } 50% { box-shadow: 0 0 0 6px rgb(52 211 153 / 0); } }
 .page-enter { animation: fadeUp .25s ease-out both; }
 .dot-live { animation: pulseDot 2s infinite; }
 
-.card { @apply rounded-xl border border-line bg-panel; }
+.card { @apply rounded-xl border border-line bg-panel shadow-sm shadow-black/20; }
+.skeleton { @apply animate-pulse rounded-lg bg-panel2; }
+:focus-visible { outline: 2px solid var(--color-brand2); outline-offset: 2px; }
 .btn-primary { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed bg-brand text-white hover:bg-brand2; }
 .btn-ghost { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed border border-line text-slate-200 hover:bg-panel2; }
 .btn-danger { @apply inline-flex items-center justify-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition disabled:opacity-50 disabled:cursor-not-allowed border border-bad/40 text-bad hover:bg-bad/10; }

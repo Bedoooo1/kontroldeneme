@@ -29,7 +29,7 @@ async def test_fresh_database_matches_models():
     await _reset()
     await prepare_database()
     tables, ver, diff = await _state()
-    assert ver == "0002" and "devices" in tables and diff == []
+    assert ver == "0003" and "devices" in tables and diff == []
 
 
 async def test_legacy_create_all_database_is_stamped_and_upgraded_keeping_data():
@@ -44,8 +44,8 @@ async def test_legacy_create_all_database_is_stamped_and_upgraded_keeping_data()
                              "values (gen_random_uuid(),'eski@example.com','h',true,gen_random_uuid(),false,0,0,now())"))
     await prepare_database()
     tables, ver, diff = await _state()
-    assert ver == "0002" and "device_requests" in tables and diff == []
+    assert ver == "0003" and "device_requests" in tables and diff == []
     async with engine.connect() as c:
         assert (await c.execute(text("select count(*) from users where email='eski@example.com'"))).scalar() == 1
     await prepare_database()  # ikinci çalıştırma zararsız
-    assert (await _state())[1] == "0002"
+    assert (await _state())[1] == "0003"

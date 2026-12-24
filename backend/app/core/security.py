@@ -98,6 +98,22 @@ def verify_totp(secret: str, code: str, last_counter: int) -> int | None:
     return None
 
 
+# ---- 2FA kurtarma kodları ----
+_RC_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
+
+
+def new_recovery_codes(n: int = 8) -> list[str]:
+    return ["".join(secrets.choice(_RC_ALPHABET) for _ in range(10)) for _ in range(n)]
+
+
+def format_recovery_code(code: str) -> str:
+    return f"{code[:5]}-{code[5:]}"
+
+
+def recovery_hash(code: str) -> str:
+    return sha256("".join(c for c in code.upper() if c in _RC_ALPHABET))
+
+
 # ---- Eşleştirme kodu ----
 def generate_pairing_code() -> str:
     raw = "".join(secrets.choice(_ALPHABET) for _ in range(8))

@@ -46,6 +46,11 @@ class User(Base):
     totp_secret_enc: Mapped[str | None] = mapped_column(String(255), nullable=True)
     totp_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
     totp_last_counter: Mapped[int] = mapped_column(BigInteger, default=0)
+    recovery_codes: Mapped[list | None] = mapped_column(JSON, nullable=True)  # kullanılmamış kurtarma kodlarının SHA-256'ları
+
+    @property
+    def recovery_codes_left(self) -> int:
+        return len(self.recovery_codes or [])
     failed_attempts: Mapped[int] = mapped_column(Integer, default=0)
     locked_until: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

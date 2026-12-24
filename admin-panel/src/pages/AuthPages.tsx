@@ -43,10 +43,12 @@ export function Login() {
           <div><label className="label">E-posta</label><input className="input" type="email" autoComplete="username" required value={email} onChange={(e) => setEmail(e.target.value)} /></div>
           <div><label className="label">Parola</label><input className="input" type="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} /></div>
         </>) : (
-          <div><label className="label">6 haneli kod</label><input className="input text-center text-xl tracking-widest" inputMode="numeric" autoComplete="one-time-code" autoFocus maxLength={8} required value={code} onChange={(e) => setCode(e.target.value)} /></div>
+          <div><label className="label">Doğrulama kodu</label><input className="input text-center text-xl tracking-widest" autoComplete="one-time-code" autoFocus maxLength={24} required value={code} onChange={(e) => setCode(e.target.value)} />
+            <p className="mt-2 text-xs text-muted">Authenticator'daki 6 haneli kodu girin. Telefonunuza erişemiyorsanız <b>kurtarma kodlarınızdan</b> birini yazın.</p></div>
         )}
         <ErrorText msg={error} />
         <button className="btn-primary w-full" disabled={busy}>{busy ? "…" : mfa ? "Doğrula" : "Giriş yap"}</button>
+        {mfa && <button type="button" className="btn-ghost w-full" onClick={() => { setMfa(null); setCode(""); }}>← Geri dön</button>}
       </form>
       <div className="mt-5 flex justify-between text-sm text-muted">
         <Link className="hover:text-white" to="/forgot-password">Şifremi unuttum</Link>

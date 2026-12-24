@@ -37,7 +37,7 @@ class LoginIn(BaseModel):
 
 class MfaLoginIn(BaseModel):
     mfa_token: str
-    code: str = Field(min_length=6, max_length=8)
+    code: str = Field(min_length=6, max_length=24)  # 6 haneli TOTP ya da kurtarma kodu
 
 
 class UserOut(BaseModel):
@@ -45,6 +45,7 @@ class UserOut(BaseModel):
     id: uuid.UUID
     email: str
     totp_enabled: bool
+    recovery_codes_left: int = 0
     created_at: datetime
 
 
@@ -81,12 +82,16 @@ class TotpSetupOut(BaseModel):
 
 
 class TotpCodeIn(BaseModel):
-    code: str = Field(min_length=6, max_length=8)
+    code: str = Field(min_length=6, max_length=24)
 
 
 class TotpDisableIn(BaseModel):
     password: str
-    code: str = Field(min_length=6, max_length=8)
+    code: str = Field(min_length=6, max_length=24)
+
+
+class RecoveryCodesOut(BaseModel):
+    codes: list[str]
 
 
 class SessionOut(BaseModel):

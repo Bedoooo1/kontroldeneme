@@ -32,6 +32,10 @@ Android ve panel hata mesajları `(Kod: ...)` ile biter; anlamları `HATA_KODLAR
 - **Güvenlik denetimi düzeltmeleri**: Unicode dosya adı indirme 500'ü (RFC 5987), WS'te ping dışı mesajda bağlantı kesme, izin geri alınınca sunucudaki konum/uygulama listesinin silinmesi, eşleştirme kodunun atomik tek kullanımı, kota/istek limiti yarışlarına karşı cihaz satırı kilidi, 35 günden eski metriklerin silinmesi, Argon2'nin event loop'u bloklamaması, hız sınırı belleğinin temizlenmesi, metrik uç noktasında en yeni noktaların döndürülmesi.
 - Test: SQLite 32 geçti; PostgreSQL 16'da 34 geçti (göç testleri dahil).
 
+## 24 Aralık
+- **2FA düzeltildi**: panelde kurulum QR'ı hemen siliniyordu (kurulum hiç tamamlanamıyordu). Ayrıca 8 adet tek kullanımlık **kurtarma kodu** (girişte ve kapatmada kullanılır, yenilenebilir), açma/kapatmada diğer oturumlar kapanır, 2FA'lı hesapta parola doğru girilince hata sayacı sıfırlanmaz. Göç 0003.
+- **Panel yenilendi**: SVG ikonlar, gradyan logo, kullanıcı rozeti, karşılama + "Hesap güvenliği" ve "Son etkinlikler" kartları, iskelet yükleme, kopyala/indir düğmeleri.
+
 ## Denetimde bulunup bilerek ertelenenler
 - Refresh token eşzamanlı yenileme yarışı (iki sekme) nadiren oturumu düşürebilir; satır kilidi + kısa tolerans planlı.
 - Hesap başına giriş kovası, hedefli kilitleme (DoS) yapabilir; 2FA için ayrı sayaç yok.

@@ -17,7 +17,7 @@ from app.db import get_db
 from app.deps import current_auth, current_user
 from app.models import AuthSession, PasswordReset, User, utcnow
 from app.schemas import (LoginIn, MfaLoginIn, PasswordChangeIn, RegisterIn, ResetConfirmIn, ResetRequestIn, SessionOut,
-                         TokenOut, TotpCodeIn, TotpDisableIn, TotpSetupOut, UserOut)
+                         RecoveryCodesOut, TokenOut, TotpCodeIn, TotpDisableIn, TotpSetupOut, UserOut)
 from app.services.common import audit
 
 log = logging.getLogger("mdm.auth")
@@ -100,7 +100,8 @@ async def login(body: LoginIn, request: Request, response: Response, db: AsyncSe
             audit(db, request, user.id, "login_failed")
             await db.commit()
         raise _login_error()
-    user.failed_attempts = 0
+    if not user.totp_enabled:
+        user.failed_attempts = 0  # 2FA'lı hesapta sayaç yalnız 2. adım başarılı olunca sıfırlanır
     if user.totp_enabled:
         await db.commit()
         return TokenOut(mfa_required=True, mfa_token=sec.create_mfa_token(user.id))
@@ -117,8 +118,7 @@ async def login_2fa(body: MfaLoginIn, request: Request, response: Response,
         raise HTTPException(401, "Doğrulama oturumu geçersiz veya süresi dolmuş.")
     if user.locked_until and user.locked_until > utcnow():
         raise HTTPException(429, "Hesap geçici olarak kilitlendi.")
-    counter = sec.verify_totp(sec.decrypt(user.totp_secret_enc) or "", body.code, user.totp_last_counter)
-    if counter is None:
+    if not _second_factor(user, body.code):
         user.failed_attempts += 1
         if user.failed_attempts >= s.max_failed_logins:
             user.locked_until = utcnow() + timedelta(minutes=s.lockout_minutes)
@@ -126,7 +126,6 @@ async def login_2fa(body: MfaLoginIn, request: Request, response: Response,
         audit(db, request, user.id, "2fa_failed")
         await db.commit()
         raise HTTPException(401, "Doğrulama kodu hatalı.")
-    user.totp_last_counter = counter
     user.failed_attempts = 0
     return await _issue_session(db, user, request, response)
 
@@ -271,6 +270,35 @@ async def reset_confirm(body: ResetConfirmIn, request: Request, db: AsyncSession
 
 
 # ---- İki aşamalı doğrulama (TOTP) ----
+def _second_factor(user: User, code: str) -> bool:
+    """6 haneli TOTP ya da tek kullanımlık kurtarma kodunu doğrular; başarıda sayaç/kod tüketilir."""
+    raw = code.strip().replace(" ", "")
+    if raw.isdigit() and len(raw) == 6:
+        counter = sec.verify_totp(sec.decrypt(user.totp_secret_enc) or "", raw, user.totp_last_counter) \
+            if user.totp_secret_enc else None
+        if counter is None:
+            return False
+        user.totp_last_counter = counter
+        return True
+    h = sec.recovery_hash(raw)
+    left = list(user.recovery_codes or [])
+    if h in left:
+        left.remove(h)
+        user.recovery_codes = left  # tek kullanım (yeni liste atanır: JSON değişikliği algılansın)
+        return True
+    return False
+
+
+async def _revoke_other_sessions(db: AsyncSession, user: User, keep: AuthSession) -> None:
+    await db.execute(update(AuthSession).where(AuthSession.user_id == user.id, AuthSession.id != keep.id,
+                                               AuthSession.revoked_at.is_(None)).values(revoked_at=utcnow()))
+
+
+def _issue_recovery_codes(user: User) -> list[str]:
+    codes = sec.new_recovery_codes()
+    user.recovery_codes = [sec.recovery_hash(c) for c in codes]
+    return [sec.format_recovery_code(c) for c in codes]
+
 @router.post("/2fa/setup", response_model=TotpSetupOut)
 async def totp_setup(user: User = Depends(current_user), db: AsyncSession = Depends(get_db)):
     if user.totp_enabled:
@@ -282,25 +310,46 @@ async def totp_setup(user: User = Depends(current_user), db: AsyncSession = Depe
                         otpauth_uri=pyotp.TOTP(secret).provisioning_uri(user.email, issuer_name="MDM Panel"))
 
 
-@router.post("/2fa/enable", status_code=204)
-async def totp_enable(body: TotpCodeIn, request: Request, user: User = Depends(current_user),
+@router.post("/2fa/enable", response_model=RecoveryCodesOut,
+             dependencies=[Depends(rate_limit("login", lambda: s.rl_login))])
+async def totp_enable(body: TotpCodeIn, request: Request, auth=Depends(current_auth),
                       db: AsyncSession = Depends(get_db)):
+    """Kodu doğrulayıp 2FA'yı açar; kurtarma kodlarını YALNIZ bu yanıtta bir kez döner."""
+    user, cur = auth
     secret = sec.decrypt(user.totp_secret_enc) if user.totp_secret_enc else None
     counter = sec.verify_totp(secret, body.code, user.totp_last_counter) if secret else None
     if user.totp_enabled or counter is None:
-        raise HTTPException(400, "Kod doğrulanamadı.")
+        raise HTTPException(400, "Kod doğrulanamadı. Authenticator'daki güncel 6 haneli kodu girin; saat uyumsuzsa telefonun saatini otomatiğe alın.")
     user.totp_enabled, user.totp_last_counter = True, counter
+    codes = _issue_recovery_codes(user)
+    await _revoke_other_sessions(db, user, cur)
     audit(db, request, user.id, "2fa_enabled")
     await db.commit()
+    return RecoveryCodesOut(codes=codes)
 
 
-@router.post("/2fa/disable", status_code=204)
-async def totp_disable(body: TotpDisableIn, request: Request, user: User = Depends(current_user),
+@router.post("/2fa/disable", status_code=204, dependencies=[Depends(rate_limit("login", lambda: s.rl_login))])
+async def totp_disable(body: TotpDisableIn, request: Request, auth=Depends(current_auth),
                        db: AsyncSession = Depends(get_db)):
-    secret = sec.decrypt(user.totp_secret_enc) if user.totp_secret_enc else None
-    counter = sec.verify_totp(secret, body.code, user.totp_last_counter) if secret else None
-    if not user.totp_enabled or counter is None or not await asyncio.to_thread(sec.verify_password, body.password, user.password_hash):
-        raise HTTPException(400, "Parola veya kod hatalı.")
-    user.totp_enabled, user.totp_secret_enc, user.totp_last_counter = False, None, 0
+    user, cur = auth
+    if not user.totp_enabled or not _second_factor(user, body.code) \
+            or not await asyncio.to_thread(sec.verify_password, body.password, user.password_hash):
+        raise HTTPException(400, "Parola veya kod hatalı. (Kod az önce kullanıldıysa yeni kodu bekleyin ya da kurtarma kodu girin.)")
+    user.totp_enabled, user.totp_secret_enc, user.totp_last_counter, user.recovery_codes = False, None, 0, None
+    await _revoke_other_sessions(db, user, cur)
     audit(db, request, user.id, "2fa_disabled")
     await db.commit()
+
+
+@router.post("/2fa/recovery-codes", response_model=RecoveryCodesOut,
+             dependencies=[Depends(rate_limit("login", lambda: s.rl_login))])
+async def totp_new_recovery_codes(body: TotpDisableIn, request: Request, user: User = Depends(current_user),
+                                  db: AsyncSession = Depends(get_db)):
+    """Parola + güncel kodla kurtarma kodlarını yeniler (eskiler geçersiz olur)."""
+    if not user.totp_enabled or not _second_factor(user, body.code) \
+            or not await asyncio.to_thread(sec.verify_password, body.password, user.password_hash):
+        raise HTTPException(400, "Parola veya kod hatalı.")
+    codes = _issue_recovery_codes(user)
+    audit(db, request, user.id, "recovery_codes_renewed")
+    await db.commit()
+    return RecoveryCodesOut(codes=codes)

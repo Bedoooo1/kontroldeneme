@@ -1,7 +1,7 @@
 // Erişim token'ı yalnızca bellekte tutulur (XSS ile localStorage'dan çalınamaz).
 // Yenileme token'ı httpOnly çerezdedir; /auth/refresh çağrısı CSRF başlığı ister.
 
-export interface User { id: string; email: string; totp_enabled: boolean; created_at: string }
+export interface User { id: string; email: string; totp_enabled: boolean; recovery_codes_left: number; created_at: string }
 export interface Device {
   id: string; name: string; status: "pending" | "active" | "revoked" | "rejected"; online: boolean;
   model: string; manufacturer: string; android_version: string; app_version: string;

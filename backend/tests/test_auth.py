@@ -79,7 +79,7 @@ async def test_2fa_flow(client):
     setup = (await client.post("/api/auth/2fa/setup", headers=h)).json()
     code = pyotp.TOTP(setup["secret"]).now()
     assert (await client.post("/api/auth/2fa/enable", headers=h, json={"code": "000000"})).status_code == 400
-    assert (await client.post("/api/auth/2fa/enable", headers=h, json={"code": code})).status_code == 204
+    assert (await client.post("/api/auth/2fa/enable", headers=h, json={"code": code})).status_code == 200
     async with SessionLocal() as db:
         u = await db.scalar(select(User))
     assert u.totp_secret_enc != setup["secret"] and decrypt(u.totp_secret_enc) == setup["secret"]
@@ -147,3 +147,35 @@ async def test_change_password_revokes_other_sessions(client):
     assert (await client.post("/api/auth/login", json={"email": "a@example.com", "password": "Yeni-Parola-2026x"})).status_code == 200
     # Oturumsuz çağrı reddedilir
     assert (await client.post("/api/auth/password/change", json={"current_password": "x", "new_password": "Yeni-Parola-2026y"})).status_code == 401
+
+
+async def test_2fa_recovery_codes_and_session_revoke(client):
+    h = await make_user(client)
+    r2 = await client.post("/api/auth/login", json={"email": "a@example.com", "password": PASSWORD})
+    other = {"Authorization": f"Bearer {r2.json()['access_token']}"}
+    setup = (await client.post("/api/auth/2fa/setup", headers=h)).json()
+    totp = pyotp.TOTP(setup["secret"])
+    r = await client.post("/api/auth/2fa/enable", headers=h, json={"code": totp.now()})
+    codes = r.json()["codes"]
+    assert r.status_code == 200 and len(codes) == 8 and len(set(codes)) == 8
+    assert (await client.get("/api/auth/me", headers=h)).json()["recovery_codes_left"] == 8
+    assert (await client.get("/api/auth/me", headers=other)).status_code == 401   # diğer oturumlar kapandı
+    # Kurtarma kodu ile giriş: bir kez geçer, küçük harf/boşluk toleranslı
+    async def login_with(code):
+        b = (await client.post("/api/auth/login", json={"email": "a@example.com", "password": PASSWORD})).json()
+        return await client.post("/api/auth/login/2fa", json={"mfa_token": b["mfa_token"], "code": code})
+    ok = await login_with(codes[0].lower().replace("-", " "))
+    assert ok.status_code == 200
+    assert (await login_with(codes[0])).status_code == 401
+    assert (await client.get("/api/auth/me", headers={"Authorization": f"Bearer {ok.json()['access_token']}"})
+            ).json()["recovery_codes_left"] == 7
+    # Kodları yenile: eskiler geçersiz; kapatma kurtarma koduyla da yapılabilir
+    new = (await client.post("/api/auth/2fa/recovery-codes", headers=h,
+                             json={"password": PASSWORD, "code": codes[1]})).json()["codes"]
+    assert (await login_with(codes[2])).status_code == 401 and (await login_with(new[0])).status_code == 200
+    assert (await client.post("/api/auth/2fa/disable", headers=h, json={"password": "yanlis-parola-1", "code": new[1]})
+            ).status_code == 400
+    assert (await client.post("/api/auth/2fa/disable", headers=h, json={"password": PASSWORD, "code": new[2]})
+            ).status_code == 204
+    me = (await client.get("/api/auth/me", headers=h)).json()
+    assert me["totp_enabled"] is False and me["recovery_codes_left"] == 0
