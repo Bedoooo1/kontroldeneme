@@ -55,3 +55,9 @@ Android ve panel hata mesajları `(Kod: ...)` ile biter; anlamları `HATA_KODLAR
 - Android: açılışta servis kendiliğinden başlamaz; release imzası yok (yalnız debug APK, cleartext http yalnız debug).
 - Android uygulaması yeni özellikler için CI'da derlenir ama gerçek cihazda her yeni özellik kullanıcıyla test edilmeli.
 - İnternete açık sunucu (alan adı + HTTPS) ertelendi; `deploy/nginx/tls.conf.example` hazır şablon.
+
+
+## 24 Aralık (ikinci oturum): APK analizi ve yeni plan
+- `APK_FEATURE_ANALYSIS.md` yazıldı (3 APK, statik analiz). C grubu (gizli mikrofon/kamera, erişilebilirlik ile okuma/ekran görüntüsü, simge gizleme, OS düzeyinde kaldırma engeli, çağrı kaydı) yapılmayacak.
+- Sıra: Aşama 4 APK Yönetimi, 5 parçalı dosya aktarımı (25 MB sınırı kalkar), 6 Bildirim, 7 PIN, 8 Cihaz detay/veri modülleri (ekran süresi, konum geçmişi), 9 isteğe bağlı A özellikleri, 10 regresyon, 11 VDS öncesi rapor. VDS'ye geçilmez.
+- Taban test: SQLite 33 geçti, 2 atlandı.
