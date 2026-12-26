@@ -30,6 +30,8 @@ def is_online(device: Device, now: datetime | None = None) -> bool:
 def device_out(device: Device) -> DeviceOut:
     out = DeviceOut.model_validate(device)
     out.online = is_online(device)
+    latest = get_settings().latest_app_version
+    out.update_available = bool(latest and device.app_version and device.app_version != latest)
     return out
 
 

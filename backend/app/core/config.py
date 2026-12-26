@@ -22,12 +22,21 @@ class Settings(BaseSettings):
     mfa_token_ttl_minutes: int = 5
     pairing_ttl_minutes: int = 10
     pending_claim_ttl_minutes: int = 10
-    # Cihazdan aktarılan dosyalar (veritabanında saklanır; ek volume/izin gerekmez)
-    max_file_bytes: int = 25 * 1024 * 1024
-    device_file_quota_bytes: int = 200 * 1024 * 1024
-    max_files_per_device: int = 100
+    # Aşama 5: cihazdan aktarılan dosyalar diske parçalı (chunk) yazılır; sabit 25 MB sınırı yok.
+    # max_file_bytes yine de aşırı büyük/bozuk isteklere karşı bir üst sınırdır (ortam değişkeniyle ayarlanabilir).
+    upload_dir: str = "uploads"
+    max_file_bytes: int = 2 * 1024 * 1024 * 1024  # 2 GB üst sınır
+    max_chunk_bytes: int = 8 * 1024 * 1024  # tek PUT isteğinde en fazla 8 MB
+    device_file_quota_bytes: int = 5 * 1024 * 1024 * 1024  # cihaz başına 5 GB
+    max_files_per_device: int = 2000
+    upload_session_ttl_hours: int = 48
     reset_ttl_minutes: int = 30
     online_window_seconds: int = 120
+    # Aşama 4: panelde "yeni sürüm var" uyarısı için güncel kabul edilen istemci sürümü (boşsa gösterilmez).
+    latest_app_version: str = ""
+    # Aşama 8: konum geçmişi saklama süresi (gün). Modül kapanınca tüm geçmiş zaten silinir.
+    location_history_retention_days: int = 30
+    usage_retention_days: int = 90
 
     max_failed_logins: int = 5
     lockout_minutes: int = 15

@@ -1,10 +1,12 @@
 from datetime import timedelta
 
+import os
 import re
 from urllib.parse import quote
 import uuid as _uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
 from sqlalchemy import delete, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import undefer
@@ -14,7 +16,9 @@ from app.core.config import get_settings
 from app.core.ratelimit import rate_limit
 from app.db import get_db
 from app.deps import current_user, owned_device
-from app.models import AuditLog, Device, DeviceApps, DeviceEvent, DeviceFile, DeviceLocation, DeviceMetric, DeviceRequest, PairingCode, User, utcnow
+from app.models import (AuditLog, Device, DeviceApps, DeviceCallRule, DeviceContact, DeviceEvent, DeviceFile,
+                        DeviceFolder, DeviceGeofence, DeviceLocation, DeviceLocationPoint, DeviceLockRule,
+                        DeviceMetric, DeviceNotification, DeviceRequest, DeviceUsage, PairingCode, User, utcnow)
 from app.schemas import (AppsOut, RequestCreate, RequestOut, FileOut, LocationOut, AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
                          PairingCodeOut)
 from app.services.common import add_event, audit, device_out, is_online, push_device
@@ -121,6 +125,11 @@ async def revoke(request: Request, device: Device = Depends(owned_device), db: A
     device.revoked_at = utcnow()
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
     await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
+    await db.execute(delete(DeviceLocationPoint).where(DeviceLocationPoint.device_id == device.id))
+    await db.execute(delete(DeviceContact).where(DeviceContact.device_id == device.id))
+    await db.execute(delete(DeviceUsage).where(DeviceUsage.device_id == device.id))
+    await db.execute(delete(DeviceNotification).where(DeviceNotification.device_id == device.id))
+    await db.execute(delete(DeviceFolder).where(DeviceFolder.device_id == device.id))
     add_event(db, device, "revoked")
     audit(db, request, device.user_id, "device_revoked", str(device.id))
     await db.commit()
@@ -137,10 +146,58 @@ async def delete_device(request: Request, device: Device = Depends(owned_device)
     await db.execute(delete(DeviceEvent).where(DeviceEvent.device_id == device.id))
     await db.execute(delete(DeviceApps).where(DeviceApps.device_id == device.id))
     await db.execute(delete(DeviceLocation).where(DeviceLocation.device_id == device.id))
+    await db.execute(delete(DeviceLocationPoint).where(DeviceLocationPoint.device_id == device.id))
+    await db.execute(delete(DeviceContact).where(DeviceContact.device_id == device.id))
+    await db.execute(delete(DeviceUsage).where(DeviceUsage.device_id == device.id))
+    await db.execute(delete(DeviceNotification).where(DeviceNotification.device_id == device.id))
+    await db.execute(delete(DeviceFolder).where(DeviceFolder.device_id == device.id))
+    await db.execute(delete(DeviceGeofence).where(DeviceGeofence.device_id == device.id))
+    await db.execute(delete(DeviceLockRule).where(DeviceLockRule.device_id == device.id))
+    await db.execute(delete(DeviceCallRule).where(DeviceCallRule.device_id == device.id))
+    rows = (await db.scalars(select(DeviceFile).where(DeviceFile.device_id == device.id))).all()
+    for r in rows:
+        if r.storage_path:
+            try:
+                os.remove(r.storage_path)
+            except OSError:
+                pass
     await db.execute(delete(DeviceFile).where(DeviceFile.device_id == device.id))
     audit(db, request, device.user_id, "device_deleted", str(device.id))
     await db.delete(device)
     await db.commit()
+
+
+@router.post("/devices/{device_id}/pause", response_model=DeviceOut)
+async def pause_device(request: Request, device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    """Bakım modu: cihaz veri göndermeyi durdurur ama servis/bildirim görünür kalır (gizlenmez)."""
+    device.sync_paused = True
+    add_event(db, device, "sync_paused")
+    audit(db, request, device.user_id, "device_sync_paused", str(device.id))
+    await db.commit()
+    await push_device(device)
+    return device_out(device)
+
+
+@router.post("/devices/{device_id}/resume", response_model=DeviceOut)
+async def resume_device(request: Request, device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    device.sync_paused = False
+    add_event(db, device, "sync_resumed")
+    audit(db, request, device.user_id, "device_sync_resumed", str(device.id))
+    await db.commit()
+    await push_device(device)
+    return device_out(device)
+
+
+@router.post("/devices/{device_id}/lock", status_code=204)
+async def request_lock(request: Request, device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    """Uzaktan ekran kilitleme isteği (yalnız kilitleme; kaldırma engeli YOK). Cihaz bunu bir sonraki
+    eşitlemede görüp uygular; yalnızca kullanıcı telefonda cihaz yöneticisini etkinleştirmişse çalışır."""
+    if device.status != "active":
+        raise HTTPException(409, "Cihaz etkin değil.")
+    device.lock_requested_at = utcnow()
+    audit(db, request, device.user_id, "device_lock_requested", str(device.id))
+    await db.commit()
+    await push_device(device)
 
 
 @router.get("/devices/{device_id}/events", response_model=list[EventOut])
@@ -196,15 +253,20 @@ async def _file_of(db: AsyncSession, device: Device, file_id: _uuid.UUID, with_d
 @router.get("/devices/{device_id}/files/{file_id}")
 async def download_file(file_id: _uuid.UUID, request: Request, device: Device = Depends(owned_device),
                         db: AsyncSession = Depends(get_db)):
-    row = await _file_of(db, device, file_id, with_data=True)
+    meta = await _file_of(db, device, file_id)
+    row = meta if meta.storage_path else await _file_of(db, device, file_id, with_data=True)
     safe = re.sub(r'[^\w.\- ]', "_", row.name, flags=re.ASCII) or "dosya"
     utf8 = quote(row.name, safe="")
+    headers = {"Content-Disposition": f"attachment; filename=\"{safe}\"; filename*=UTF-8''{utf8}",
+              "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"}
     audit(db, request, device.user_id, "file_downloaded", str(row.id))
     await db.commit()
     # Her zaman indirme olarak ve sabit türle sunulur: tarayıcıda içerik çalıştırılmaz.
-    return Response(content=row.data, media_type="application/octet-stream",
-                    headers={"Content-Disposition": f"attachment; filename=\"{safe}\"; filename*=UTF-8''{utf8}",
-                             "X-Content-Type-Options": "nosniff", "Cache-Control": "no-store"})
+    if row.storage_path:
+        if not os.path.exists(row.storage_path):
+            raise HTTPException(404, "Dosya diskte bulunamadı.")
+        return FileResponse(row.storage_path, media_type="application/octet-stream", headers=headers)
+    return Response(content=row.data, media_type="application/octet-stream", headers=headers)
 
 
 @router.delete("/devices/{device_id}/files/{file_id}", status_code=204)

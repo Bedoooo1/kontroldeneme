@@ -118,6 +118,10 @@ class Device(Base):
     last_sync_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     revoked_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
+    # Aşama 4: bakım modu (kullanıcı eşitlemeyi durdurur; servis görünür kalır, veri göndermeyi durdurur yalnız).
+    sync_paused: Mapped[bool] = mapped_column(Boolean, default=False)
+    # Aşama 9: uzaktan ekran kilitleme isteği (yalnız kilitleme; kaldırma engeli YOK). Cihaz işleyince temizler.
+    lock_requested_at: Mapped[datetime | None] = mapped_column(UTCDateTime, nullable=True)
 
 
 class DeviceApps(Base):
@@ -152,8 +156,29 @@ class DeviceFile(Base):
     name: Mapped[str] = mapped_column(String(200))
     mime: Mapped[str] = mapped_column(String(127), default="application/octet-stream")
     size: Mapped[int] = mapped_column(BigInteger)
-    data: Mapped[bytes] = mapped_column(LargeBinary, deferred=True)
+    # Küçük eski dosyalar veritabanında (geriye dönük uyum); Aşama 5'ten sonra büyük dosyalar diskte.
+    data: Mapped[bytes | None] = mapped_column(LargeBinary, deferred=True, nullable=True)
+    storage_path: Mapped[str | None] = mapped_column(String(500), nullable=True)
+    sha256: Mapped[str | None] = mapped_column(String(64), nullable=True)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DeviceUpload(Base):
+    """Parçalı (resumable) yükleme oturumu: bağlantı kesilirse kaldığı yerden devam edebilir.
+    Tamamlanınca satır silinir ve veri DeviceFile'a taşınır."""
+    __tablename__ = "device_uploads"
+    id: Mapped[uuid.UUID] = _id()
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    name: Mapped[str] = mapped_column(String(200))
+    mime: Mapped[str] = mapped_column(String(127), default="application/octet-stream")
+    total_size: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
+    received_bytes: Mapped[int] = mapped_column(BigInteger, default=0)
+    sha256_expected: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    storage_path: Mapped[str] = mapped_column(String(500))
+    request_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 
 
 class DeviceRequest(Base):
@@ -190,6 +215,111 @@ class DeviceMetric(Base):
     storage_free: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     storage_total: Mapped[int | None] = mapped_column(BigInteger, nullable=True)
     __table_args__ = (Index("ix_metric_device_ts", "device_id", "ts"),)
+
+
+class DeviceContact(Base):
+    """Kullanıcının açıkça paylaştığı rehber (cihaz başına tek satır); DeviceApps ile aynı desen."""
+    __tablename__ = "device_contacts"
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    contacts: Mapped[list] = mapped_column(JSON, default=list)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DeviceFolder(Base):
+    """Kullanıcının SAF ile bir kere seçtiği, kalıcı erişimli klasörün görünür adı (cihaz başına tek satır).
+    Sunucu klasörün içeriğini taramaz; yalnızca o klasörden gelen dosyaları DeviceFile'a kabul eder."""
+    __tablename__ = "device_folders"
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), primary_key=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    folder_name: Mapped[str] = mapped_column(String(200), default="")
+    enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DeviceUsage(Base):
+    """Günlük uygulama kullanım süresi (Android UsageStatsManager, kullanım erişimi izniyle)."""
+    __tablename__ = "device_usage"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    date: Mapped[str] = mapped_column(String(10))  # YYYY-MM-DD, cihazın yerel günü
+    package: Mapped[str] = mapped_column(String(255))
+    app_name: Mapped[str] = mapped_column(String(120), default="")
+    foreground_ms: Mapped[int] = mapped_column(BigInteger, default=0)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    __table_args__ = (Index("ix_usage_device_date", "device_id", "date"),)
+
+
+class DeviceLocationPoint(Base):
+    """Konum GEÇMİŞİ (DeviceLocation yalnız SON konumu tutar). Yalnız kullanıcı 'konum geçmişi' modülünü
+    açarsa biriktirilir; varsayılan saklama 30 gündür, modül kapanınca tamamı silinir."""
+    __tablename__ = "device_location_points"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    accuracy: Mapped[float | None] = mapped_column(Float, nullable=True)
+    captured_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    __table_args__ = (Index("ix_locpoint_device_ts", "device_id", "captured_at"),)
+
+
+class DeviceGeofence(Base):
+    """Panelden tanımlanan bölge; cihaz girince/çıkınca bildirim (konum paylaşımı açık olmalı)."""
+    __tablename__ = "device_geofences"
+    id: Mapped[uuid.UUID] = _id()
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    name: Mapped[str] = mapped_column(String(80))
+    lat: Mapped[float] = mapped_column(Float)
+    lon: Mapped[float] = mapped_column(Float)
+    radius_m: Mapped[int] = mapped_column(Integer, default=200)
+    notify_enter: Mapped[bool] = mapped_column(Boolean, default=True)
+    notify_exit: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DeviceLockRule(Base):
+    """Yumuşak uygulama kilidi / uyku saati: belirli uygulamayı belirli saatlerde ya da günlük limit
+    dolunca görünür bir örtüyle kapatır. İşletim sistemi düzeyinde zorlama DEĞİLDİR; kullanıcı her zaman
+    telefonda görür ve istediği an geçici kapatabilir (bkz. LockActivity)."""
+    __tablename__ = "device_lock_rules"
+    id: Mapped[uuid.UUID] = _id()
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    package: Mapped[str] = mapped_column(String(255))
+    app_name: Mapped[str] = mapped_column(String(120), default="")
+    daily_limit_minutes: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    window_start: Mapped[str | None] = mapped_column(String(5), nullable=True)  # "HH:MM"
+    window_end: Mapped[str | None] = mapped_column(String(5), nullable=True)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DeviceCallRule(Base):
+    """Çağrı filtreleme listesi (CallScreeningService ile uygulanır; yalnız kullanıcı rolü verdiyse çalışır)."""
+    __tablename__ = "device_call_rules"
+    id: Mapped[uuid.UUID] = _id()
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    number: Mapped[str] = mapped_column(String(32))
+    action: Mapped[str] = mapped_column(String(10), default="block")  # block | allow
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class DeviceNotification(Base):
+    """Paylaşılan bildirim özeti. Veri minimizasyonu: varsayılan yalnızca uygulama adı + zaman; içerik
+    yalnızca kullanıcı ayrıca 'içerik dahil' seçeneğini açarsa (notifications_content) gönderilir."""
+    __tablename__ = "device_notifications"
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    device_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("devices.id", ondelete="CASCADE"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    app_package: Mapped[str] = mapped_column(String(255))
+    app_label: Mapped[str] = mapped_column(String(120), default="")
+    title: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    posted_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    __table_args__ = (Index("ix_notif_device_ts", "device_id", "posted_at"),)
 
 
 class AuditLog(Base):

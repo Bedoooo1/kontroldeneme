@@ -4,8 +4,9 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
 
-PERMISSION_KEYS = {"location", "notifications", "storage_files", "photos", "camera",
-                   "screen_capture", "app_list"}
+PERMISSION_KEYS = {"location", "location_history", "notifications", "notifications_content",
+                   "storage_files", "photos", "camera", "screen_capture", "app_list",
+                   "contacts", "usage_stats", "call_screening", "soft_lock", "remote_lock"}
 
 
 class RegisterIn(BaseModel):
@@ -124,6 +125,9 @@ class DeviceOut(BaseModel):
     last_seen_at: datetime | None
     last_sync_at: datetime | None
     created_at: datetime
+    sync_paused: bool = False
+    lock_requested_at: datetime | None = None
+    update_available: bool = False
 
 
 class DeviceRename(BaseModel):
@@ -280,3 +284,190 @@ class RequestOut(BaseModel):
 
 class RequestItems(BaseModel):
     items: list[RequestOut]
+
+
+# ---- Aşama 8-9: yeni veri modülleri ----
+class ContactItem(BaseModel):
+    name: str = Field(default="", max_length=120)
+    number: str = Field(default="", max_length=32)
+
+
+class ContactsIn(BaseModel):
+    contacts: list[ContactItem] = Field(max_length=5000)
+
+
+class ContactsOut(BaseModel):
+    shared: bool
+    updated_at: datetime | None = None
+    contacts: list[ContactItem] = []
+
+
+class UsageItem(BaseModel):
+    date: str = Field(min_length=10, max_length=10)  # YYYY-MM-DD
+    package: str = Field(min_length=1, max_length=255)
+    app_name: str = Field(default="", max_length=120)
+    foreground_ms: int = Field(ge=0)
+
+    @field_validator("date")
+    @classmethod
+    def valid_date(cls, v: str) -> str:
+        import re
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", v):
+            raise ValueError("Tarih YYYY-MM-DD biçiminde olmalı.")
+        return v
+
+
+class UsageIn(BaseModel):
+    items: list[UsageItem] = Field(max_length=500)
+
+
+class UsageOut(BaseModel):
+    date: str
+    package: str
+    app_name: str
+    foreground_ms: int
+
+
+class UsageList(BaseModel):
+    shared: bool
+    items: list[UsageOut] = []
+
+
+class LocationHistoryPoint(BaseModel):
+    lat: float
+    lon: float
+    accuracy: float | None = None
+    captured_at: datetime
+
+
+class LocationHistoryOut(BaseModel):
+    shared: bool
+    retention_days: int
+    points: list[LocationHistoryPoint] = []
+
+
+class GeofenceIn(BaseModel):
+    name: str = Field(min_length=1, max_length=80)
+    lat: float = Field(ge=-90, le=90)
+    lon: float = Field(ge=-180, le=180)
+    radius_m: int = Field(ge=20, le=50000, default=200)
+    notify_enter: bool = True
+    notify_exit: bool = True
+
+
+class GeofenceOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    name: str
+    lat: float
+    lon: float
+    radius_m: int
+    notify_enter: bool
+    notify_exit: bool
+    created_at: datetime
+
+
+class LockRuleIn(BaseModel):
+    package: str = Field(min_length=1, max_length=255)
+    app_name: str = Field(default="", max_length=120)
+    daily_limit_minutes: int | None = Field(default=None, ge=1, le=1440)
+    window_start: str | None = Field(default=None, max_length=5)
+    window_end: str | None = Field(default=None, max_length=5)
+    enabled: bool = True
+
+    @field_validator("window_start", "window_end")
+    @classmethod
+    def valid_time(cls, v):
+        import re
+        if v is not None and not re.fullmatch(r"\d{2}:\d{2}", v):
+            raise ValueError("Saat HH:MM biçiminde olmalı.")
+        return v
+
+
+class LockRuleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    package: str
+    app_name: str
+    daily_limit_minutes: int | None
+    window_start: str | None
+    window_end: str | None
+    enabled: bool
+    created_at: datetime
+
+
+class CallRuleIn(BaseModel):
+    number: str = Field(min_length=1, max_length=32)
+    action: Literal["block", "allow"] = "block"
+
+
+class CallRuleOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: uuid.UUID
+    number: str
+    action: str
+    created_at: datetime
+
+
+class NotificationIn(BaseModel):
+    app_package: str = Field(min_length=1, max_length=255)
+    app_label: str = Field(default="", max_length=120)
+    title: str | None = Field(default=None, max_length=200)
+    posted_at_ms: int | None = Field(default=None, ge=0)
+
+
+class NotificationsIn(BaseModel):
+    items: list[NotificationIn] = Field(max_length=200)
+
+
+class NotificationOut(BaseModel):
+    app_package: str
+    app_label: str
+    title: str | None
+    posted_at: datetime
+
+
+class NotificationList(BaseModel):
+    shared: bool
+    items: list[NotificationOut] = []
+
+
+class CommandsOut(BaseModel):
+    """Cihazın her eşitlemede kontrol ettiği, panelden gelen tek seferlik komutlar."""
+    paused: bool
+    lock_requested: bool
+
+
+class DeviceFolderIn(BaseModel):
+    """Kullanıcının telefonda SAF ile bir kere seçtiği klasör; sunucu yalnızca görünür adını ve
+    açık/kapalı durumunu tutar, klasörün kendi içeriğini taramaz."""
+    folder_name: str = Field(min_length=1, max_length=200)
+    enabled: bool = True
+
+
+class DeviceFolderOut(BaseModel):
+    shared: bool
+    folder_name: str | None = None
+    updated_at: datetime | None = None
+
+
+# ---- Aşama 5: parçalı (resumable) dosya yükleme ----
+class UploadCreateIn(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    mime: str = Field(default="application/octet-stream", max_length=127)
+    total_size: int | None = Field(default=None, ge=0)
+    sha256: str | None = Field(default=None, min_length=64, max_length=64)
+    request_id: uuid.UUID | None = None
+
+
+class UploadCreateOut(BaseModel):
+    upload_id: uuid.UUID
+    received_bytes: int = 0
+    chunk_max_bytes: int
+
+
+class UploadStatusOut(BaseModel):
+    upload_id: uuid.UUID
+    received_bytes: int
+    total_size: int | None
+    status: str = "uploading"

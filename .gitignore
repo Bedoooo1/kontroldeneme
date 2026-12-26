@@ -6,6 +6,7 @@ __pycache__/
 *.pyc
 .pytest_cache/
 *.db
+backend/uploads/
 android-client/**/build/
 android-client/.gradle/
 local.properties

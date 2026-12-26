@@ -23,6 +23,8 @@ services:
       MDM_ENV: ${MDM_ENV:-development}
       MDM_COOKIE_SECURE: ${MDM_COOKIE_SECURE:-false}
       MDM_CORS_ORIGINS: ${MDM_CORS_ORIGINS:-["http://localhost:8080"]}
+      MDM_UPLOAD_DIR: /app/uploads
+    volumes: [uploads_data:/app/uploads]
     # Dışarı açılmaz; yalnızca web (nginx) erişir.
 
   web:
@@ -33,3 +35,4 @@ services:
 
 volumes:
   pgdata:
+  uploads_data:
