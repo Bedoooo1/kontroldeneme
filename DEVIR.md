@@ -89,11 +89,11 @@ HATA_KODLARI.md, APK_FEATURE_ANALYSIS.md
 Bunlar **yarım bırakılmış özellik olarak sunulmamalı** — kullanıcıya hiçbiri "bitti" denmedi, backend'in
 agent tarafı dışında hiçbiri panelde veya telefonda görünmüyor:
 
-1. **Panel tarafı CRUD/görüntüleme uçları eksik:** geofence, kilit kuralı, çağrı kuralı için panelden
-   ekleme/silme uçları (`devices.py`), kişiler/kullanım/konum geçmişi/bildirim için panelden görüntüleme
-   uçları henüz **yazılmadı**. Şemalar (`GeofenceOut`, `LockRuleOut`, `CallRuleOut`, `ContactsOut`,
-   `UsageList`, `LocationHistoryOut`, `NotificationList`, `DeviceFolderOut`) `schemas.py`'de hazır,
-   yalnız router'a bağlanmadı.
+1. ~~Panel tarafı CRUD/görüntüleme uçları eksik~~ → **TAMAMLANDI** (27 Aralık): geofence, kilit kuralı,
+   çağrı kuralı için panelden GET/POST/DELETE; kişiler/kullanım/konum geçmişi/bildirim/klasör için
+   panelden GET görünümleri `devices.py`'ye eklendi. Testler: `tests/test_new_modules.py`
+   (SQLite 40 passed/2 skipped, PostgreSQL 42 passed/0 skipped). Not: Android'in geofence tanımlarını
+   okuyacağı bir `/agent/geofences` ucu henüz yok — yalnızca panel CRUD'u var.
 2. **Admin panel arayüzü:** yukarıdaki hiçbir yeni modül için React tarafında sayfa/bileşen yok.
    APK Yönetimi kartı (bakım modu aç/kapa, kilitle düğmesi, sürüm bilgisi) da eklenmedi.
 3. **Android istemci tarafı:** yeni uçların hiçbiri Android'den çağrılmıyor. Eklenmesi gerekenler:
