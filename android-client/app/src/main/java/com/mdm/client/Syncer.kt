@@ -34,6 +34,10 @@ object AppState {
     var syncError by mutableStateOf<String?>(null)
     var requests by mutableStateOf<List<ReqItem>>(emptyList())
     var activity by mutableStateOf<List<Pair<Long, String>>>(emptyList())
+    /** Panelden bakım modu açıldı mı (true iken ek veri gönderilmez, servis/bildirim görünür kalır). */
+    var paused by mutableStateOf(false)
+    /** Panelden uzaktan kilit istendi mi (uygulanması cihaz yöneticisi iznini gerektirir, henüz ayrı adımda eklenecek). */
+    var lockRequested by mutableStateOf(false)
 }
 
 object ReportBuilder {
@@ -179,18 +183,33 @@ object Syncer {
     /** Aynı anda tek eşitleme çalışır (servis döngüsü, düğme ve izin geri çağrıları çakışmasın). */
     suspend fun run(ctx: Context, store: Store) = lock.withLock { withContext(Dispatchers.IO) { runOnce(ctx, store) } }
 
+    /** Bakım modu ve uzaktan kilit bayraklarını okur; sunucuyla bağlantının koptuğunu göstermez (ayrı try). */
+    private suspend fun syncCommands(store: Store, api: Api, token: String) {
+        val c = api.commands(token)
+        if (c.paused != store.paused) {
+            store.paused = c.paused
+            store.addLog(if (c.paused) "Bakım modu açıldı: panelden ek veri paylaşımı durduruldu" else "Bakım modu kapatıldı: paylaşım normal şekilde sürüyor")
+        }
+        AppState.paused = c.paused
+        AppState.lockRequested = c.lockRequested
+    }
+
     private suspend fun runOnce(ctx: Context, store: Store) {
         val token = store.deviceToken ?: return
         val server = store.serverUrl ?: return
         try {
             val api = Api(server)
+            // Kalp atışı (report) bakım modunda da gönderilir: panel cihazın hâlâ çevrimiçi olduğunu görsün.
             api.report(token, ReportBuilder.build(ctx, store))
             store.lastSync = System.currentTimeMillis()
             AppState.lastSync = store.lastSync
             AppState.syncError = null
-            extra("U", "Uygulama listesi") { syncApps(ctx, store, api, token) }
-            extra("I", "İstekler") { syncRequests(ctx, store, api, token) }
-            extra("L", "Konum") { syncLocation(ctx, store, api, token) }
+            extra("C", "Komutlar") { syncCommands(store, api, token) }
+            if (!store.paused) {
+                extra("U", "Uygulama listesi") { syncApps(ctx, store, api, token) }
+                extra("I", "İstekler") { syncRequests(ctx, store, api, token) }
+                extra("L", "Konum") { syncLocation(ctx, store, api, token) }
+            }
             extra("T", "Anahtar yenileme") { rotateTokenIfDue(store, api, token) }   // en sonda: diğer istekler eski tokenla biter
         } catch (e: ApiException) {
             if (e.code == 401) {

@@ -101,10 +101,14 @@ class SyncService : Service() {
             ?.let { SimpleDateFormat("HH:mm", Locale("tr", "TR")).format(Date(it)) } ?: "—"
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        // Bakım modunda da servis/bildirim görünür kalır; yalnızca metin durumu yansıtır (gizli çalışma yok).
+        val title = if (store.paused) "Bu cihaz yönetiliyor · Bakım modu" else "Bu cihaz yönetiliyor"
+        val text = if (store.paused) "Veri paylaşımı panelden durduruldu · ayarlar için dokunun"
+                   else "$host · son eşitleme $last · ayarlar için dokunun"
         return NotificationCompat.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.ic_dialog_info)
-            .setContentTitle("Bu cihaz yönetiliyor")
-            .setContentText("$host · son eşitleme $last · ayarlar için dokunun")
+            .setContentTitle(title)
+            .setContentText(text)
             .setOngoing(true).setOnlyAlertOnce(true).setContentIntent(open)
             .build()
     }

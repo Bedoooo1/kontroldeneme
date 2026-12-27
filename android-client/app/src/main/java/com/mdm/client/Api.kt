@@ -23,6 +23,7 @@ class AppError(val errCode: String, message: String) : Exception(message)
 data class ReqItem(val id: String, val kind: String, val note: String)
 data class PairClaim(val deviceId: String, val pollSecret: String)
 data class PairStatus(val status: String, val token: String?)
+data class Commands(val paused: Boolean, val lockRequested: Boolean)
 
 object UrlUtil {
     private val privateHost = Regex("""^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|.+\.local)$""")
@@ -136,6 +137,17 @@ class Api(private val base: String) {
 
     fun unpair(token: String) {
         call("POST", "/agent/unpair", headers = mapOf("Authorization" to "Bearer $token"))
+    }
+
+    /** Panelden gelen bakım modu / uzaktan kilit bayraklarını okur. */
+    fun commands(token: String): Commands {
+        val r = call("GET", "/agent/commands", headers = mapOf("Authorization" to "Bearer $token"))!!
+        return Commands(r.getBoolean("paused"), r.getBoolean("lock_requested"))
+    }
+
+    /** Kilit isteğini yerine getirdikten sonra sunucudaki bayrağı temizler. */
+    fun ackLock(token: String) {
+        call("POST", "/agent/commands/lock-ack", headers = mapOf("Authorization" to "Bearer $token"))
     }
 }
 

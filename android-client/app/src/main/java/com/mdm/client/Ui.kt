@@ -210,6 +210,22 @@ private fun StatusScreen(store: Store, onStop: () -> Unit) {
                 }
             }
         }
+        if (AppState.paused) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Bakım modu açık", style = MaterialTheme.typography.titleMedium)
+                    Text("Panel bu cihazdan ek veri paylaşımını geçici olarak durdurdu. Uygulama görünür ve bağlı kalmaya devam ediyor.")
+                }
+            }
+        }
+        if (AppState.lockRequested) {
+            Card(Modifier.fillMaxWidth()) {
+                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Text("Uzaktan kilit isteği", style = MaterialTheme.typography.titleMedium)
+                    Text("Panelden ekran kilidi istendi. Bu özellik henüz bu sürümde etkin değil; isterseniz ekranı kendiniz kilitleyebilirsiniz.")
+                }
+            }
+        }
         if (!notifOk) {
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

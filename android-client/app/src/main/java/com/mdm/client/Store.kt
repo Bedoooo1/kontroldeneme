@@ -44,6 +44,11 @@ class Store(context: Context) {
         get() = prefs.getLong("last_sync", 0L)
         set(v) = prefs.edit { putLong("last_sync", v) }
 
+    /** Panelin bakım modu (veri gönderimini durdur, servis/bildirim görünür kalır). Yalnızca sunucudan okunur. */
+    var paused: Boolean
+        get() = prefs.getBoolean("paused", false)
+        set(v) = prefs.edit { putBoolean("paused", v) }
+
     // Veri paylaşım tercihleri: kapalıysa ilgili alan rapora hiç eklenmez.
     var shareBattery: Boolean
         get() = prefs.getBoolean("share_battery", true)
@@ -104,6 +109,6 @@ class Store(context: Context) {
     fun clearAll() = prefs.edit {
         remove("device_id"); remove("poll_secret"); remove("device_token"); remove("last_sync")
         remove("apps_hash"); remove("apps_pushed_at"); remove("apps_on_server"); remove("share_apps")
-        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server"); remove("seen_requests"); remove("token_at"); remove("activity")
+        remove("share_location"); remove("loc_pushed_at"); remove("loc_on_server"); remove("seen_requests"); remove("token_at"); remove("activity"); remove("paused")
     }
 }
