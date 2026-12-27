@@ -25,6 +25,12 @@ async def fresh_db():
     limiter.reset()
     presence._state.clear()
     yield
+    # Her testten sonra havuzdaki bağlantıları bu testin event loop'u içindeyken
+    # kapat; aksi halde bir sonraki testin (pytest-asyncio her testte yeni bir
+    # event loop açar) farklı bir loop'ta bu bağlantıyı kapatmaya çalışması
+    # asyncpg ile "attached to a different loop" hatasına yol açıyor (yalnızca
+    # Postgres + QueuePool'da görülür, SQLite/NullPool'da görülmez).
+    await engine.dispose()
 
 
 @pytest.fixture

@@ -19,8 +19,10 @@ from app.deps import current_user, owned_device
 from app.models import (AuditLog, Device, DeviceApps, DeviceCallRule, DeviceContact, DeviceEvent, DeviceFile,
                         DeviceFolder, DeviceGeofence, DeviceLocation, DeviceLocationPoint, DeviceLockRule,
                         DeviceMetric, DeviceNotification, DeviceRequest, DeviceUsage, PairingCode, User, utcnow)
-from app.schemas import (AppsOut, RequestCreate, RequestOut, FileOut, LocationOut, AuditOut, DashboardOut, DeviceOut, DeviceRename, EventOut, MetricOut,
-                         PairingCodeOut)
+from app.schemas import (AppsOut, CallRuleIn, CallRuleOut, ContactsOut, DeviceFolderOut, GeofenceIn, GeofenceOut,
+                         LocationHistoryOut, LocationHistoryPoint, LockRuleIn, LockRuleOut, NotificationList,
+                         NotificationOut, RequestCreate, RequestOut, FileOut, LocationOut, AuditOut, DashboardOut,
+                         DeviceOut, DeviceRename, EventOut, MetricOut, PairingCodeOut, UsageList, UsageOut)
 from app.services.common import add_event, audit, device_out, is_online, push_device
 
 s = get_settings()
@@ -232,6 +234,143 @@ async def device_location(device: Device = Depends(owned_device), db: AsyncSessi
         return LocationOut(shared=False)
     return LocationOut(shared=True, lat=row.lat, lon=row.lon, accuracy=row.accuracy,
                        captured_at=row.captured_at, updated_at=row.updated_at)
+
+
+@router.get("/devices/{device_id}/location-history", response_model=LocationHistoryOut)
+async def device_location_history(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    rows = (await db.scalars(select(DeviceLocationPoint).where(DeviceLocationPoint.device_id == device.id)
+                             .order_by(DeviceLocationPoint.captured_at.desc()).limit(2000))).all()
+    return LocationHistoryOut(shared=bool(rows), retention_days=s.location_history_retention_days,
+                              points=[LocationHistoryPoint(lat=r.lat, lon=r.lon, accuracy=r.accuracy,
+                                                           captured_at=r.captured_at) for r in reversed(rows)])
+
+
+@router.get("/devices/{device_id}/contacts", response_model=ContactsOut)
+async def device_contacts(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    row = await db.get(DeviceContact, device.id)
+    if row is None:
+        return ContactsOut(shared=False)
+    return ContactsOut(shared=True, updated_at=row.updated_at,
+                       contacts=sorted(row.contacts, key=lambda c: (c.get("name") or c.get("number") or "").lower()))
+
+
+@router.get("/devices/{device_id}/usage", response_model=UsageList)
+async def device_usage(days: int = Query(7, ge=1, le=90), device: Device = Depends(owned_device),
+                       db: AsyncSession = Depends(get_db)):
+    since = (utcnow() - timedelta(days=days)).strftime("%Y-%m-%d")
+    rows = (await db.scalars(select(DeviceUsage).where(DeviceUsage.device_id == device.id, DeviceUsage.date >= since)
+                             .order_by(DeviceUsage.date.desc()))).all()
+    return UsageList(shared=bool(rows),
+                     items=[UsageOut(date=r.date, package=r.package, app_name=r.app_name,
+                                     foreground_ms=r.foreground_ms) for r in rows])
+
+
+@router.get("/devices/{device_id}/notifications", response_model=NotificationList)
+async def device_notifications(limit: int = Query(100, ge=1, le=500), device: Device = Depends(owned_device),
+                               db: AsyncSession = Depends(get_db)):
+    rows = (await db.scalars(select(DeviceNotification).where(DeviceNotification.device_id == device.id)
+                             .order_by(DeviceNotification.id.desc()).limit(limit))).all()
+    return NotificationList(shared=bool(rows),
+                            items=[NotificationOut(app_package=r.app_package, app_label=r.app_label,
+                                                   title=r.title, posted_at=r.posted_at) for r in rows])
+
+
+@router.get("/devices/{device_id}/folder", response_model=DeviceFolderOut)
+async def device_folder(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    row = await db.get(DeviceFolder, device.id)
+    if row is None or not row.enabled:
+        return DeviceFolderOut(shared=False)
+    return DeviceFolderOut(shared=True, folder_name=row.folder_name, updated_at=row.updated_at)
+
+
+@router.get("/devices/{device_id}/geofences", response_model=list[GeofenceOut])
+async def list_geofences(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    return (await db.scalars(select(DeviceGeofence).where(DeviceGeofence.device_id == device.id)
+                             .order_by(DeviceGeofence.created_at.desc()))).all()
+
+
+@router.post("/devices/{device_id}/geofences", response_model=GeofenceOut, status_code=201)
+async def create_geofence(body: GeofenceIn, request: Request, device: Device = Depends(owned_device),
+                          db: AsyncSession = Depends(get_db)):
+    row = DeviceGeofence(device_id=device.id, user_id=device.user_id, **body.model_dump())
+    db.add(row)
+    await db.flush()
+    audit(db, request, device.user_id, "geofence_created", str(row.id))
+    await db.commit()
+    await push_device(device)
+    return row
+
+
+@router.delete("/devices/{device_id}/geofences/{geofence_id}", status_code=204)
+async def delete_geofence(geofence_id: _uuid.UUID, request: Request, device: Device = Depends(owned_device),
+                          db: AsyncSession = Depends(get_db)):
+    row = await db.scalar(select(DeviceGeofence).where(DeviceGeofence.id == geofence_id, DeviceGeofence.device_id == device.id))
+    if row is None:
+        raise HTTPException(404, "Bölge bulunamadı.")
+    audit(db, request, device.user_id, "geofence_deleted", str(geofence_id))
+    await db.delete(row)
+    await db.commit()
+    await push_device(device)
+
+
+@router.get("/devices/{device_id}/lock-rules", response_model=list[LockRuleOut])
+async def list_lock_rules(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    return (await db.scalars(select(DeviceLockRule).where(DeviceLockRule.device_id == device.id)
+                             .order_by(DeviceLockRule.created_at.desc()))).all()
+
+
+@router.post("/devices/{device_id}/lock-rules", response_model=LockRuleOut, status_code=201)
+async def create_lock_rule(body: LockRuleIn, request: Request, device: Device = Depends(owned_device),
+                           db: AsyncSession = Depends(get_db)):
+    row = DeviceLockRule(device_id=device.id, user_id=device.user_id, **body.model_dump())
+    db.add(row)
+    await db.flush()
+    audit(db, request, device.user_id, "lock_rule_created", str(row.id))
+    await db.commit()
+    await push_device(device)
+    return row
+
+
+@router.delete("/devices/{device_id}/lock-rules/{rule_id}", status_code=204)
+async def delete_lock_rule(rule_id: _uuid.UUID, request: Request, device: Device = Depends(owned_device),
+                          db: AsyncSession = Depends(get_db)):
+    row = await db.scalar(select(DeviceLockRule).where(DeviceLockRule.id == rule_id, DeviceLockRule.device_id == device.id))
+    if row is None:
+        raise HTTPException(404, "Kural bulunamadı.")
+    audit(db, request, device.user_id, "lock_rule_deleted", str(rule_id))
+    await db.delete(row)
+    await db.commit()
+    await push_device(device)
+
+
+@router.get("/devices/{device_id}/call-rules", response_model=list[CallRuleOut])
+async def list_call_rules(device: Device = Depends(owned_device), db: AsyncSession = Depends(get_db)):
+    return (await db.scalars(select(DeviceCallRule).where(DeviceCallRule.device_id == device.id)
+                             .order_by(DeviceCallRule.created_at.desc()))).all()
+
+
+@router.post("/devices/{device_id}/call-rules", response_model=CallRuleOut, status_code=201)
+async def create_call_rule(body: CallRuleIn, request: Request, device: Device = Depends(owned_device),
+                           db: AsyncSession = Depends(get_db)):
+    row = DeviceCallRule(device_id=device.id, user_id=device.user_id, **body.model_dump())
+    db.add(row)
+    await db.flush()
+    audit(db, request, device.user_id, "call_rule_created", str(row.id))
+    await db.commit()
+    await push_device(device)
+    return row
+
+
+@router.delete("/devices/{device_id}/call-rules/{rule_id}", status_code=204)
+async def delete_call_rule(rule_id: _uuid.UUID, request: Request, device: Device = Depends(owned_device),
+                          db: AsyncSession = Depends(get_db)):
+    row = await db.scalar(select(DeviceCallRule).where(DeviceCallRule.id == rule_id, DeviceCallRule.device_id == device.id))
+    if row is None:
+        raise HTTPException(404, "Kural bulunamadı.")
+    audit(db, request, device.user_id, "call_rule_deleted", str(rule_id))
+    await db.delete(row)
+    await db.commit()
+    await push_device(device)
 
 
 @router.get("/devices/{device_id}/files", response_model=list[FileOut])
