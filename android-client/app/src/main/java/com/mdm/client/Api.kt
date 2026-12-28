@@ -24,6 +24,8 @@ data class ReqItem(val id: String, val kind: String, val note: String)
 data class PairClaim(val deviceId: String, val pollSecret: String)
 data class PairStatus(val status: String, val token: String?)
 data class Commands(val paused: Boolean, val lockRequested: Boolean)
+data class UploadSession(val uploadId: String, val receivedBytes: Long, val chunkMaxBytes: Int)
+data class UploadStatus(val receivedBytes: Long, val totalSize: Long?)
 
 object UrlUtil {
     private val privateHost = Regex("""^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+|172\.(1[6-9]|2\d|3[01])\.\d+\.\d+|.+\.local)$""")
@@ -120,6 +122,43 @@ class Api(private val base: String) {
             .newCall(req).execute().use { r ->
                 if (!r.isSuccessful) throw ApiException(r.code, detail(r.body?.string().orEmpty()) ?: "Sunucu hatası (${r.code})")
             }
+    }
+
+    /** Parçalı/devam edilebilir yükleme oturumu açar. */
+    fun createUpload(token: String, name: String, mime: String, totalSize: Long, sha256: String?, requestId: String? = null): UploadSession {
+        val b = JSONObject().put("name", name).put("mime", mime).put("total_size", totalSize)
+        if (sha256 != null) b.put("sha256", sha256)
+        if (requestId != null) b.put("request_id", requestId)
+        val r = call("POST", "/agent/uploads", b, mapOf("Authorization" to "Bearer $token"))!!
+        return UploadSession(r.getString("upload_id"), r.getLong("received_bytes"), r.getInt("chunk_max_bytes"))
+    }
+
+    fun uploadStatus(token: String, uploadId: String): UploadStatus {
+        val r = call("GET", "/agent/uploads/$uploadId", headers = mapOf("Authorization" to "Bearer $token"))!!
+        return UploadStatus(r.getLong("received_bytes"), if (r.isNull("total_size")) null else r.getLong("total_size"))
+    }
+
+    /** Tek bir parçayı belirtilen ofsete yazar. Ofset uyuşmazsa ApiException(409) fırlatır; çağıran uploadStatus ile gerçek ofseti öğrenip yeniden dener. */
+    fun uploadChunk(token: String, uploadId: String, offset: Long, bytes: ByteArray, length: Int) {
+        val body = object : RequestBody() {
+            override fun contentType() = "application/octet-stream".toMediaType()
+            override fun contentLength() = length.toLong()
+            override fun writeTo(sink: BufferedSink) { sink.write(bytes, 0, length) }
+        }
+        val req = Request.Builder().url("$base/api/agent/uploads/$uploadId").put(body)
+            .header("Authorization", "Bearer $token").header("X-Offset", offset.toString()).build()
+        client.newBuilder().writeTimeout(60, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS).build()
+            .newCall(req).execute().use { r ->
+                if (!r.isSuccessful) throw ApiException(r.code, detail(r.body?.string().orEmpty()) ?: "Sunucu hatası (${r.code})")
+            }
+    }
+
+    fun completeUpload(token: String, uploadId: String) {
+        call("POST", "/agent/uploads/$uploadId/complete", headers = mapOf("Authorization" to "Bearer $token"))
+    }
+
+    fun cancelUpload(token: String, uploadId: String) {
+        call("DELETE", "/agent/uploads/$uploadId", headers = mapOf("Authorization" to "Bearer $token"))
     }
 
     fun requests(token: String): List<ReqItem> {
