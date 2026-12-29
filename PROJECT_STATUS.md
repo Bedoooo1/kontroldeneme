@@ -57,14 +57,4 @@ Android ve panel hata mesajları `(Kod: ...)` ile biter; anlamları `HATA_KODLAR
 - İnternete açık sunucu (alan adı + HTTPS) ertelendi; `deploy/nginx/tls.conf.example` hazır şablon.
 
 
-## 24 Aralık (ikinci oturum): APK analizi ve yeni plan
-- `APK_FEATURE_ANALYSIS.md` yazıldı (3 APK, statik analiz). C grubu (gizli mikrofon/kamera, erişilebilirlik ile okuma/ekran görüntüsü, simge gizleme, OS düzeyinde kaldırma engeli, çağrı kaydı) yapılmayacak.
-- Sıra: Aşama 4 APK Yönetimi, 5 parçalı dosya aktarımı (25 MB sınırı kalkar), 6 Bildirim, 7 PIN, 8 Cihaz detay/veri modülleri (ekran süresi, konum geçmişi), 9 isteğe bağlı A özellikleri, 10 regresyon, 11 VDS öncesi rapor. VDS'ye geçilmez.
-- Taban test: SQLite 33 geçti, 2 atlandı.
 
-
-## 26 Aralık: Devir hazırlığı
-- Proje başka bir araca devredildi. Tüm durum, kurallar ve kalan işler `DEVIR.md` dosyasında.
-- Bu oturumda eklenen: Aşama 4-9 backend temeli (bakım modu, uzaktan kilit isteği, parçalı/resumable dosya yükleme — 25 MB sınırı kalktı, sha256 doğrulamalı, diske yazılıyor; kişiler/kullanım/konum geçmişi/bildirim/klasör erişimi için agent uçları; migration 0004). PostgreSQL 16'da 35/35 test geçti.
-- Eksik: panel CRUD/görüntüleme uçları, panel arayüzü, Android istemci entegrasyonu, PIN yönetimi, APK güncelleme indirme, canlı oturum. Ayrıntı DEVIR.md.
-- Reddedilen istekler (tekrar sorulursa yine reddedilmeli): C grubu özellikler, üçüncü taraf APK decompile, sınırsız/sürekli dosya-galeri erişimi.
